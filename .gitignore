@@ -21,3 +21,9 @@
 **/*.sqlite*
 **/__pycache__/
 /runtime/state/
+
+# Local design references include application artwork, not shipped with Runtime.
+/runtime/ui/reference/
+/runtime/ui/onboarding-preview.bundle.js
+/runtime/ui/onboarding-blur-preview.html
+/runtime/ui/*-preview-icon.*

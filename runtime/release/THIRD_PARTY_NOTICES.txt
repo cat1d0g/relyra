@@ -27,6 +27,11 @@ Static guest runtime:
   LLVM libunwind: exact LICENSE.TXT from official versioned release
   https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-22.1.8/libunwind/LICENSE.TXT
 
+Web interface (React migration):
+  React 19.3.1, React DOM 19.3.1 and Scheduler 0.28.0: MIT licenses,
+  exact notices embedded at the beginning of runtime/ui/app.js.
+  esbuild 0.28.2 is a build-only dependency, not shipped.
+
 Web terminal:
   xterm and addon-fit: exact vendor license texts from runtime/ui/vendor.
 

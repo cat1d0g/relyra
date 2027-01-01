@@ -102,6 +102,15 @@ impl Identity {
         out.check()?;
         Ok(out)
     }
+    // Duplicate the exact admitted SSH identity for the owner-controlled
+    // Paseo service worker; never silently accept a replacement key set.
+    pub(super) fn duplicate(&self) -> Result<Self> {
+        self.check()?;
+        let next=Self::capture(self.state.clone(),&self.name,self.vm,self.port)?;
+        if next.signature!=self.signature || dir_id(&next.dir)?!=dir_id(&self.dir)? ||
+            !next.files.iter().zip(&self.files).all(|(a,b)|a.1==b.1) {return Err(stale());}
+        Ok(next)
+    }
     pub(in crate::qmp_registry) fn check(&self) -> Result<()> {
         self.state.verify()?;
         let vm = self.state.owner_vm_dir(&self.name)?;

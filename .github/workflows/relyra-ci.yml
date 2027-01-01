@@ -68,6 +68,7 @@ jobs:
           done
           cargo fetch --locked --target aarch64-unknown-linux-musl --manifest-path guest/relay/Cargo.toml
           npm ci --prefix dispatcher-sdk --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ui --ignore-scripts --no-audit --no-fund
 
       - name: Rust checks and tests
         env:
@@ -82,8 +83,8 @@ jobs:
       - name: UI, plugin and SDK tests
         run: |
           set -euo pipefail
-          node --check ui/app.js
-          node --test --test-timeout=60000 paseo_guest.test.mjs ui/*.test.mjs paseo-*-plugin/*.test.mjs dispatcher-sdk/*.test.mjs guest/paseo/*.test.mjs
+          npm --prefix ui test
+          node --test --test-timeout=60000 paseo_guest.test.mjs paseo-*-plugin/*.test.mjs dispatcher-sdk/*.test.mjs guest/paseo/*.test.mjs
           node test_sdk_receipts.mjs > "$RELYRA_CI_WORK/receipts.json"
           node -e '
             const rows = require(process.argv[1]);

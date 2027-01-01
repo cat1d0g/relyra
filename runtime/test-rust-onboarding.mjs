@@ -32,7 +32,7 @@ async function open(){
   const m=/^Lyra Runtime: (http:\/\/127\.0\.0\.1:\d+)#owner=([0-9a-f]{64})$/.exec(line);assert(m,'no owner ready');
   const [,host,key]=m;
   const token=/name="lyra-token" content="([a-f0-9]{64})"/.exec(await(await fetch(host)).text())[1];
-  const module=await(await fetch(host+'/app.js')).text();assert(module.includes('Начнём с подготовки среды'));
+  const module=await(await fetch(host+'/app.js')).text();assert(module.includes('Подготовка виртуальных машин'));
   return async(operation,extra={},expected=200,owner=key)=>{
     const response=await fetch(host+'/api/project',{method:'POST',headers:{Origin:host,'X-Lyra-Token':token,'X-Lyra-Owner':owner,'Content-Type':'application/json'},body:JSON.stringify({name:'',operation,...extra}),signal:AbortSignal.timeout(1_300_000)});
     const value=await response.json();if(expected!==null)assert.equal(response.status,expected,operation+' '+JSON.stringify(value));
@@ -49,7 +49,37 @@ async function close(){
 try{
   execFileSync(join(bundle,'native/lyra-runtime'),['install-layout',bundle,pin,root],{env,stdio:'pipe'});
   let api=await open();
-  assert.equal((await api('catalog')).qemu.capabilities.onboarding,true);
+  const firstCatalog=(await api('catalog')).qemu;
+  assert.equal(firstCatalog.capabilities.onboarding,true);
+  const standard={cpus:2,memory:4096,disk_gib:16,environment:{region:'utc',language:'utc',timezone:'utc'}};
+  assert.deepEqual(firstCatalog.vm_defaults,standard);
+  const defaults={...standard,cpus:4,memory:2048,disk_gib:20,environment:{region:'berlin',language:'london',timezone:'moscow'}};
+  await api('vm-defaults-save',{defaults},403,'0'.repeat(64));
+  await api('vm-defaults-save',{defaults:{...defaults,cpus:99}},400);
+  await api('vm-defaults-save',{defaults:{...defaults,environment:{...defaults.environment,timezone:'INVALID'}}},400);
+  await api('vm-defaults-save',{defaults:{...defaults,extra:true}},400);
+  assert.deepEqual((await api('vm-defaults-save',{defaults})).vm_defaults,defaults);
+  const pref=join(state,'vm-preferences.json');assert.equal(fs.statSync(pref).mode&0o777,0o600);
+  assert.deepEqual((await api('catalog')).qemu.vm_defaults,defaults);
+  // Recognize an installed upstream layout without ever executing its wrapper.
+  const pkg=join(home,'node_modules/@getpaseo/cli'),bin=join(pkg,'bin/paseo'),marker=join(home,'wrapper-executed');
+  fs.mkdirSync(join(pkg,'bin'),{recursive:true,mode:0o700});
+  fs.mkdirSync(join(pkg,'dist'),{recursive:true,mode:0o700});
+  fs.writeFileSync(bin,`#!/bin/sh\ntouch '${marker}'\n`,{mode:0o700});
+  fs.writeFileSync(join(pkg,'dist/index.js'),'fixture',{mode:0o600});
+  fs.writeFileSync(join(pkg,'package.json'),JSON.stringify({name:'@getpaseo/cli',version:'0.22.4',bin:{paseo:'bin/paseo'},repository:{url:'git+https://github.com/getpaseo/paseo.git'}}),{mode:0o600});
+  const cli=join(home,'.local/bin/paseo');fs.mkdirSync(join(home,'.local/bin'),{recursive:true,mode:0o700});fs.symlinkSync(bin,cli);
+  assert.equal(firstCatalog.capabilities.paseo_host_selection,true);
+  const hostStatus=await api('paseo-host-status');
+  assert.equal(hostStatus.platform,'macos');assert.equal(hostStatus.connection,'not-checked');assert.equal(hostStatus.selected,null);
+  assert(hostStatus.candidates.some(c=>c.path===bin&&c.kind==='npm-cli'&&c.version==='0.22.4'));
+  await api('paseo-host-select',{path:cli},403,'0'.repeat(64));
+  await api('paseo-host-select',{path:'/bin/sh'},409);
+  await api('paseo-host-select',{path:cli,extra:true},400);
+  assert.equal((await api('paseo-host-status')).selected,null);
+  const selected=await api('paseo-host-select',{path:cli});assert.deepEqual(selected.selected,{state:'selected',path:bin,kind:'npm-cli',version:'0.22.4'});
+  assert.equal(selected.connection,'not-checked');assert(!fs.existsSync(marker));
+  assert.deepEqual(JSON.parse(fs.readFileSync(pref,'utf8')).host_paseo,bin);
   const before=await api('onboarding-status');
   for(const key of ['qemu','image_tool','ssh','curl'])assert.equal(typeof before[key],'boolean');
   assert.equal(before.ubuntu,'missing');assert.equal(before.paseo,process.arch==='arm64'?'missing':'unsupported');
@@ -98,6 +128,23 @@ try{
   assert.deepEqual(fs.readdirSync(join(state,'vms')),[]);assert.deepEqual((await api('catalog')).qemu.vms,[]);
   await close();api=await open();const resumed=await api('onboarding-status');
   assert.equal(resumed.ubuntu,image?'ready':'missing');assert.equal(resumed.paseo,artifacts?'ready':before.paseo);
+  assert.deepEqual((await api('catalog')).qemu.vm_defaults,defaults);
+  assert.deepEqual((await api('paseo-host-status')).selected,{state:'selected',path:bin,kind:'npm-cli',version:'0.22.4'});
+  fs.writeFileSync(join(pkg,'package.json'),'{}',{mode:0o600});
+  assert.deepEqual((await api('paseo-host-status')).selected,{state:'invalid',path:bin});
+  assert.equal((await api('paseo-host-clear')).selected,null);assert(!fs.existsSync(marker));
+  assert(!Object.hasOwn(JSON.parse(fs.readFileSync(pref,'utf8')),'host_paseo'));
+  // Explicit local maintainer check of real installed app; no account or launch.
+  if(process.env.RELYRA_TEST_HOST_PASEO){
+    const actual=await api('paseo-host-select',{path:process.env.RELYRA_TEST_HOST_PASEO});
+    assert.equal(actual.selected.state,'selected');assert.equal(actual.connection,'not-checked');
+    assert.equal((await api('paseo-host-clear')).selected,null);
+    console.log('PASS real installed host Paseo metadata, selection and clear without execution');
+  }
+  console.log('PASS existing Paseo recognized, persisted, rechecked and cleared without executing wrapper');
+  assert.deepEqual((await api('vm-defaults-save',{defaults:null})).vm_defaults,standard);
+  assert(!Object.hasOwn(JSON.parse(fs.readFileSync(pref,'utf8')),'defaults'));
+  console.log('PASS owner-validated private VM defaults preserved across restart and reset; no VM created');
   await close();success=true;console.log('PASS verified status resumes after restart; no VM or provider created');
 }finally{
   await close();if(success)fs.rmSync(fixture,{recursive:true});else console.error('Retained private fixture:',fixture);

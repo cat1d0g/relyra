@@ -62,3 +62,31 @@ entry is not guaranteed. No production guest or public release was used.
 
 Final combined host suite: 349 passed, 21 ignored by design. Final combined
 first-boot VM smoke exited cleanly including stop/remove and fixture deletion.
+
+### 2027-01-01: installed host Paseo to fresh VM (isolated acceptance)
+
+`test-rust-paseo-connected-host.mjs` verifies an actual fresh offline ARM64 VM
+from the pinned Ubuntu image and verified Linux Paseo 0.22.4 cache. The existing
+Mac Paseo 0.22.4 CLI and an isolated Mac daemon profile connected to the guest.
+A same-version synthetic agent completed a prompt and returned its exact text
+via the CLI timeline; the isolated host daemon registered the guest as connected.
+No live provider accounts, credentials, production chats, or old VM were used.
+
+The default guest SSH policy rejects forwarding. Within this **disposable test
+VM only**, the owner explicitly changed the guest sshd policy to allow local
+forwarding only to `127.0.0.1:6767`, with agent/X11, remote, tunnel, stream-local
+and other destination forwarding denied. The other guest port rejection was
+verified, the original SSH policy was restored, the guest and temporary host
+daemon were stopped, and the fixture was removed. This is proof of the proposed
+narrow connection boundary, not an already wired production UI connection.
+
+### Native owner Paseo connection
+
+The owner connection API and VM card now explicitly start the official guest
+daemon, create a fixed-service localhost bridge via pinned SSH exec, require
+a fresh random daemon password and revoke on disconnect/VM stop. Real Mac
+Paseo 0.22.4 CLI authenticated with the correct password; wrong password was
+refused. Guest sshd still denied generic forwarding. The native test verified
+reconnect/rotation, stop cleanup and deletion of the disposable fixture. The
+existing desktop profile is not automatically registered; the owner adds the
+provided direct endpoint and password using the normal Desktop connection UI.

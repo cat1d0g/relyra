@@ -93,11 +93,38 @@ pub(super) struct Entry {
     #[serde(default,skip_serializing_if="Option::is_none")]
     paseo_first_boot: Option<PaseoIntent>,
 }
+/// Defaults are a reusable owner form profile, not a VM image or snapshot.
+/// They never alter existing VMs or trigger creation, cloning or boot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VmDefaults {
+    pub cpus: u32,
+    pub memory: u32,
+    pub disk_gib: u32,
+    pub environment: Environment,
+}
+impl Default for VmDefaults {
+    fn default() -> Self {
+        Self { cpus: 2, memory: 4096, disk_gib: 16,
+            environment: Environment { region: "utc".into(), language: "utc".into(), timezone: "utc".into() } }
+    }
+}
+impl VmDefaults {
+    fn validate(&self) -> Result<()> {
+        Resources { cpus: self.cpus, memory: self.memory, disk_gib: self.disk_gib }.validate()?;
+        self.environment.validate()
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::owner) struct Preferences {
     version: u32,
     entries: BTreeMap<String, Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    defaults: Option<VmDefaults>,
+    // Local owner selection only; no connection attributes or credentials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_paseo: Option<String>,
 }
 impl Preferences {
     pub fn load(root: &StateRoot) -> Result<Self> {
@@ -105,6 +132,8 @@ impl Preferences {
             return Ok(Self {
                 version: 1,
                 entries: BTreeMap::new(),
+                defaults: None,
+                host_paseo: None,
             });
         };
         let p: Self =
@@ -113,6 +142,8 @@ impl Preferences {
         if p.version != 1 || p.entries.len() > 128 {
             return Err(Error::Invalid);
         }
+        if let Some(defaults) = &p.defaults { defaults.validate()?; }
+        if p.host_paseo.as_deref().is_some_and(|s|!crate::owner::paseo_host::path_text(s)){return Err(Error::Invalid);}
         for (name, e) in &p.entries {
             if !crate::vm_registry::valid_vm_name(name) {
                 return Err(Error::Invalid);
@@ -149,6 +180,19 @@ impl Preferences {
         let raw=serde_json::to_vec(self).map_err(|_|Error::Invalid)?;
         root.write(PATH,&raw)?;
         root.sync_owner_preferences(&raw)
+    }
+    pub(super) fn host_paseo(&self) -> Option<&str> { self.host_paseo.as_deref() }
+    pub(super) fn set_host_paseo(&mut self, root: &StateRoot, selection: Option<String>) -> Result<()> {
+        if selection.as_deref().is_some_and(|s|!crate::owner::paseo_host::path_text(s)){return Err(Error::Invalid);}
+        self.host_paseo=selection;self.save(root)
+    }
+    pub(super) fn defaults(&self) -> VmDefaults { self.defaults.clone().unwrap_or_default() }
+    pub(super) fn set_defaults(&mut self, root: &StateRoot, value: &Value) -> Result<Value> {
+        let defaults: Option<VmDefaults> = serde_json::from_value(value.clone()).map_err(|_| Error::Invalid)?;
+        if let Some(defaults) = &defaults { defaults.validate()?; }
+        self.defaults = defaults;
+        self.save(root)?;
+        Ok(json!({"vm_defaults":self.defaults()}))
     }
     pub(super) fn prune_missing(&mut self, root: &StateRoot) -> Result<()> {
         let names = root.vm_names()?;

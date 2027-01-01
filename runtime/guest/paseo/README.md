@@ -135,8 +135,8 @@ compatibility. Non-opt-in entries omit the new field.
 
 ### Owner setup tab
 
-The stopped-only offline import remains available. In the authenticated owner
-panel, **Настройка → Подготовить кеш Paseo** also admits explicit acquisition or
+The stopped-only offline import remains available. In the separate optional
+Paseo settings tab of the authenticated owner panel, **Paseo → Подготовить кеш Paseo** also admits explicit acquisition or
 local import into the active Runtime's private cache. The official download is
 limited to the two compiled layer SHA-256 digests and sizes from the public
 `getpaseo/paseo` OCI registry; the anonymous pull token is never retained. Hashes
@@ -145,3 +145,52 @@ No external account or service is required. The same setup lease serializes
 Ubuntu and Paseo preparation, and a stopped Runtime cancels transfers at the
 next bounded check. Preparation does not stage a VM or start a daemon. The
 optional first-boot checkbox and manual VM package stage remain separate actions.
+
+### Existing Paseo on the computer
+
+The optional Paseo settings page can recognize and remember a compatible local
+macOS desktop app or Unix npm CLI installation. Select a detected installation
+or enter its absolute path; clear or recheck at any time. It reads bounded
+installation metadata only, never runs the selected executable or changes its
+configuration. Selected is not connected. Host selection is independent of the
+Linux ARM64 guest archive cache; it does not copy installed host binaries or
+credentials into a VM. Windows host support and AMD64 guest package staging are
+not established by this workflow.
+
+### Connected host acceptance (test only)
+
+The actual installed macOS Paseo 0.22.4 and a fresh ARM64 guest daemon have
+exchanged a synthetic chat and registered the connected guest using an isolated
+host daemon profile. The opt-in `test-rust-paseo-connected-host.mjs` proof uses
+the official package layers and a pinned same-version synthetic test client;
+it never calls a real provider or edits the working desktop profile.
+
+The existing production guest SSH profile still denies all SSH forwarding.
+The disposable proof had a deliberately scoped, temporary local forwarding rule
+for the sole guest Paseo loopback port and verified that another destination was
+rejected. It restored the original policy and deleted its own fixture. The acceptance script is not an installer. The native connection described below is now the normal owner operation.
+
+### Native owner connection
+
+After staging the guest package, open the VM card and expand **Подключение
+Paseo**. An explicit confirmation starts the official foreground daemon in the
+guest-private `paseo-home`, bound to `127.0.0.1:6767`, relay off, with a fresh
+random daemon password. No account or provider is configured. The host listens
+only on an ephemeral localhost port; each admitted client stream uses the
+current descriptor-pinned SSH identity and a fixed guest loopback socket. It
+does not enable generic SSH forwarding, change sshd policy, or allow arbitrary
+remote destinations. The connected client count is bounded.
+
+The card displays the direct connection endpoint and password. In the installed
+Paseo desktop client use Settings → Add host → Direct connection. Runtime does
+not silently alter the existing desktop profile or claim a registered host.
+The daemon password is shown only in an explicit authenticated owner response.
+Disconnect or stop the VM to revoke the endpoint and stop the daemon; a new
+connection gets a different password. Current implementation is ARM64, ordinary
+offline VM with local SSH and the verified guest package; proxy mode and other
+architectures are not asserted supported.
+
+`test-rust-paseo-native-connect.mjs` verifies the actual installed Mac CLI,
+correct/incorrect password, default guest SSH policy unchanged, revocation,
+reconnect, password rotation and VM stop in an isolated fresh VM. No provider
+accounts are used.

@@ -26,6 +26,7 @@ pub(crate) mod dynamic_mount;
 pub(crate) mod management_diagnostics;
 
 pub(crate) mod paseo_observation;
+pub(crate) mod paseo_host;
 
 #[cfg(all(test, unix))]
 pub(crate) mod dispatch_status;

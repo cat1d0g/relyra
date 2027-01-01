@@ -120,26 +120,54 @@ pre-feature build after using this opt-in without a compatible state backup.
 ## First-run setup in the owner panel
 
 A new installation with no registered VMs opens **Настройка** automatically.
-The tab remains available at any time. It checks QEMU and `qemu-img` before
-VM creation; the panel itself can start before QEMU is installed. On macOS,
-if Homebrew is already installed, run `brew install qemu` yourself and click
-**Проверить зависимости**. No installer, sudo, arbitrary command or system
-package change is triggered by the setup page.
+This screen is for the base VM environment, not an installed Paseo client. It
+checks QEMU and `qemu-img` before VM creation; the panel itself can start before
+QEMU is installed. On macOS, if Homebrew is already installed, run
+`brew install qemu` yourself and click **Проверить зависимости**. No installer,
+sudo, arbitrary command or system package change is triggered by setup.
 
-Use the separate buttons to prepare the original pinned Ubuntu Minimal 24.04
-LTS image and (optionally) the two verified official Paseo 0.22.4 ARM64 archives.
-Each download requires an explicit owner click; local exact inputs remain
-available. The Paseo download uses only the two compiled OCI blob digests from
-`ghcr.io/getpaseo/paseo`, an anonymous public-registry token, and bounded HTTPS.
-Neither an account nor a provider is configured, and no guest or daemon starts.
-The preparation verifies hashes, retains immutable files, and never overwrites
-corrupt entries. The owner setup status re-verifies actual bytes instead of
-assuming an existing file is valid. Restart or return to **Настройка** to resume.
-The optional Paseo step can be skipped; a verified cache may later be explicitly
-staged in an isolated VM using the existing VM controls.
+Use the separate image step to prepare and SHA-256 verify the original pinned
+Ubuntu Minimal 24.04 LTS image for the host architecture. A local exact image is
+an alternative to downloading. Each new VM gets its own immutable base (a
+copy-on-write clone on APFS where supported, otherwise a verified safe copy),
+private overlay and fresh per-instance initialization. No existing or running
+VM disk, SSH key, personalized state, or VM identity is cloned. The actual
+provisioner independently rechecks the base digest; setup never creates or starts
+a VM. The UI can return to this page to recheck the original bytes.
 
-CI can exercise the real fresh launcher and unavailable/corrupt inputs without
-network or a VM. Exact local fixtures or official acquisition are opt-in:
+**Параметры новых VM** saves the owner's validated CPU count, memory, disk size,
+regional format, system language and time zone as a reusable form profile.
+These are only initial values in the new VM form; the actual create request is
+still explicit and validated. Existing VMs are not updated by changing the
+profile, and resetting restores the standard initial values. A custom defaults
+entry in `vm-preferences.json` is understood only by this newer schema: before
+rolling back to an older strict reader, reset the defaults (or use a compatible
+state backup). No custom entry is written unless the owner explicitly saves it.
+
+After the base is ready, choose **Продолжить к настройкам Paseo** or
+**Продолжить без Paseo**. The separate optional **Paseo** page distinguishes two
+independent tasks: choosing an already installed host app/CLI, and preparing the
+verified Linux ARM64 0.22.4 guest archives. Known installations in standard
+locations are displayed, or the owner can enter the absolute installation/CLI
+path. Recognition checks the local upstream desktop bundle or npm CLI layout and
+metadata without running the executable. It is not a publisher signature check
+or a connected daemon receipt. Selecting or clearing only saves a private owner
+preference; it does not change the installation, provider or account settings.
+The current native host selection recognizes macOS desktop/CLI and the Unix npm
+layout; only macOS Apple Silicon has been exercised end to end. Windows host
+runtime and AMD64 guest package preparation are not implemented/verified here.
+Clearing the host selection restores the absence of the optional preference
+field; clear it and reset custom VM defaults before downgrading to a strict older
+reader. Actual host connection remains a separate explicit Paseo action.
+The Linux cache uses only the two compiled OCI blob digests from
+`ghcr.io/getpaseo/paseo`, an anonymous public-registry token, and bounded HTTPS;
+local exact inputs remain available. No account or provider is configured, and
+no guest or daemon starts. Preparation verifies hashes, retains immutable files,
+and never overwrites corrupt entries. Restart or return to either tab to resume.
+
+CI can exercise the real fresh launcher, persisted/revalidated VM defaults and
+unavailable/corrupt inputs without network or a VM. Exact local fixtures or
+official acquisition are opt-in:
 
 ```sh
 node test-rust-onboarding.mjs /absolute/private/dist

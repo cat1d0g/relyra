@@ -35,12 +35,13 @@ fn capabilities() -> Value {
         Path::new("/usr/bin/zenity")
     };
     json!({
-        "onboarding": true, "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
+        "onboarding": true, "vm_defaults": true, "paseo_host_selection": true, "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
         "folder_picker": picker.is_file(), "project_preview": true,
         "console_read": true, "console_input": true, "project_mounts": true, "skills": true, "stopped_worktrees": true,
         "approved_proxy": true, "persistent_vm_preferences": true, "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "network": false, "agent_tools": false, "dispatch_queue": true,
         "local_ssh": Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_first_boot": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
+        "paseo_connection": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_package_stage": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file()
     })
 }
@@ -325,6 +326,7 @@ impl LocalOwner {
         qemu["write_ready"] = json!(true);
         qemu["native_rust"] = json!(true);
         qemu["capabilities"] = capabilities();
+        qemu["vm_defaults"] = json!(preferences.defaults());
         qemu["available"] = json!(crate::binary(&self.runtime.target).is_ok() && crate::disk_provision::tool().is_ok());
         qemu["capabilities"]["build_plan"] = json!(self.build_plan_enabled);
         qemu["capabilities"]["host_command"] = json!(
@@ -607,6 +609,24 @@ impl LocalOwner {
             if setting {return Err(UNSUPPORTED);}
             return Ok(json!({"state":"unsupported"}));
         }
+        if matches!(op,"paseo-host-status"|"paseo-host-select"|"paseo-host-clear") {
+            let select=op=="paseo-host-select";
+            if data["name"]!="" || data.as_object().is_none_or(|o| o.len()!=if select {3}else{2}) {return Err(Error::Invalid);}
+            self.runtime.pool.verify_owner()?;
+            self.runtime.verify_pinned_projects()?;
+            let mut preferences=vm_preferences::Preferences::load(&self.runtime.root)?;
+            if select {
+                let selected=super::paseo_host::canonical_selection(data["path"].as_str().ok_or(Error::Invalid)?)?;
+                preferences.set_host_paseo(&self.runtime.root,Some(selected))?;
+            }else if op=="paseo-host-clear" {preferences.set_host_paseo(&self.runtime.root,None)?;}
+            return Ok(super::paseo_host::status(&self.runtime.home,preferences.host_paseo()));
+        }
+        if op == "vm-defaults-save" {
+            if data["name"] != "" || data.as_object().is_none_or(|o| o.len() != 3 || !o.contains_key("defaults")) { return Err(Error::Invalid); }
+            self.runtime.pool.verify_owner()?;
+            self.runtime.verify_pinned_projects()?;
+            return vm_preferences::Preferences::load(&self.runtime.root)?.set_defaults(&self.runtime.root, &data["defaults"]);
+        }
         if matches!(op,"qemu-resource-save"|"qemu-network-save"|"qemu-filter-save"|"qemu-environment-save"){let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();return self.save_preferences(&name,data,&permit);}
         if op.starts_with("project-group")||op.starts_with("project-folder-")||op.starts_with("project-common-")||op.starts_with("project-working-")||op.starts_with("project-git-"){return self.group_operation(data,permit);}
         if matches!(op,"add"|"remove"|"share-project"|"qemu-configure-shares") && self.group_active()?{return Err(Error::Project("Управление общим доступом перенесено в Проекты"));}
@@ -753,6 +773,15 @@ impl LocalOwner {
             let before=if input.is_empty(){filter.preview_with_mounts(&self.runtime.home,&hostname,&mounts)}else{input.to_owned()};
             let after=filter.apply_with_mounts(&before,&self.runtime.home,&hostname,&mounts);
             return Ok(json!({"before":before,"after":after}));
+        }
+        if matches!(op,"qemu-paseo-connect"|"qemu-paseo-disconnect"|"qemu-paseo-connection-status") {
+            if capabilities()["paseo_connection"]!=true{return Err(UNSUPPORTED);}
+            if !shape(&["operation","name","terminal"]){return Err(Error::Invalid);}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            let terminal=data["terminal"].as_str().ok_or(Error::Invalid)?;
+            let action=match op{"qemu-paseo-connect"=>"start","qemu-paseo-disconnect"=>"stop",_=>"status"};
+            if action=="start"{self.check_vm(name)?;self.runtime.verify_pinned_projects()?;if !self.paseo_manual_allowed(name)?{return Err(Error::Project("Paseo first-boot preparation is still bound to this VM"));}}
+            return self.runtime.pool.clean_paseo_link(name,terminal,action);
         }
         if op=="qemu-paseo-stage" {
             if capabilities()["paseo_package_stage"]!=true{return Err(UNSUPPORTED);}

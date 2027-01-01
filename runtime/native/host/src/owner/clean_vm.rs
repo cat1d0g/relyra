@@ -29,6 +29,7 @@ pub(super) struct Resources {
     proxy: Option<Link>,
     serial: Option<Serial>,
     local_ssh: Option<CleanSsh>,
+    paseo_link: Option<crate::qmp_registry::local_ssh_read::paseo_link::Link>,
     proposal: Option<Binding>,
 }
 impl Resources {
@@ -37,6 +38,7 @@ impl Resources {
     }
     pub(super) fn fence_input(&mut self) {
         self.proposal.take(); // revoke and join before closing VM/transport
+        self.paseo_link.take(); // close the local listener and exact SSH children before VM shutdown
         if let Some(link) = &self.proxy {
             link.cancel()
         }
@@ -52,6 +54,7 @@ impl Resources {
     }
     pub(super) fn after_reap(mut self) -> Result<()> {
         self.proposal.take();
+        self.paseo_link.take();
         if let Some(mut link) = self.proxy.take() {
             link.close()?;
         }
@@ -372,6 +375,7 @@ impl LivePool {
                 proxy: None,
                 serial: None,
                 local_ssh,
+                paseo_link: None,
                 proposal: None,
             }),
             handle,
@@ -543,6 +547,36 @@ impl LivePool {
         vm.validate_native(&self.pool.store)?;
         if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
         Ok(json!({"state":"staged","version":"0.22.4","arch":"arm64","daemon_started":false,"provider_configured":false}))
+    }
+    // Explicit owner action for current ordinary VM generation, with the
+    // existing pin. Unlike package staging, may use owner-approved mounted
+    // projects; never starts an account or changes mount/network policy.
+    pub(crate) fn clean_paseo_link(&mut self,name:&str,generation:&str,action:&str)->Result<Value>{
+        self.verify_owner()?;
+        if self.reap(name)?{return Err(STALE);}
+        let state=self.state();
+        let vm=self.live.get_mut(name).ok_or(Error::Project("Start the VM before connecting Paseo"))?;
+        if vm.terminal!=generation||vm.uncertain{return Err(STALE);}
+        // Revocation only needs the exact generation; it must still work if
+        // subsequent pin/network verification fails.
+        if action=="stop"{let clean=vm.clean.as_mut().ok_or(STALE)?;clean.paseo_link.take();return Ok(json!({"state":"disconnected"}));}
+        if vm.mount_authority_lost{return Err(STALE);}
+        let record=self.pool.record(name)?;check_record(record)?;
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        let clean=vm.clean.as_mut().ok_or(STALE)?;
+        if clean.paseo_link.as_ref().is_some_and(|l|!l.ready()){clean.paseo_link.take();}
+        if action=="status"{return Ok(clean.paseo_link.as_ref().map(|l|l.owner_view()).unwrap_or_else(||json!({"state":"disconnected"})));}
+        if action!="start"{return Err(Error::Invalid);}
+        if clean.proxy.is_some()||clean.proposal.is_some(){return Err(Error::Project("Paseo connection currently requires ordinary offline VM mode"));}
+        if clean.paseo_link.is_some(){return Err(Error::Project("Paseo connection already active; check connection status"));}
+        let pin=clean.local_ssh.as_ref().ok_or(Error::Project("Enable local SSH management before connecting Paseo"))?;
+        if pin.verify_ready()?!=Readiness::Ready{return Err(Error::Project("VM local SSH is not ready"));}
+        let link=pin.connect_paseo()?;
+        // Return the local endpoint only after a second current-generation check.
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        let view=link.owner_view();vm.clean.as_mut().ok_or(STALE)?.paseo_link=Some(link);Ok(view)
     }
     pub(crate) fn clean_apply_environment(&mut self,name:&str,env:&crate::owner::local::vm_preferences::Environment)->Result<()>{
         self.verify_owner()?;env.validate()?;
