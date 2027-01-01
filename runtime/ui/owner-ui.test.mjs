@@ -1659,3 +1659,45 @@ test("first boot Paseo state is rendered from native catalog without browser pol
     assert(!calls.some(c=>c.operation==='qemu-paseo-stage'||c.operation==='qemu-console-open'));
   }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
 });
+
+test("first-run onboarding is explicit, independently verifies Ubuntu and optional Paseo, and resumes",async()=>{
+  const root=new Element('div'),calls=[];let allow=false,badReceipt=false;
+  const observation={qemu:true,image_tool:true,ssh:true,curl:true,ubuntu:'missing',paseo:'missing'};
+  const all={projects:[],project_groups:[],project_groups_active:true,qemu:{available:true,image_ready:false,capabilities:{onboarding:true,image_prepare:true,project_groups:true},vms:[],errors:[]}};
+  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>allow},fetch:async(_,r)=>{
+    const req=JSON.parse(r.body);calls.push(req);
+    if(req.operation==='onboarding-status')return Response.json(observation);
+    if(req.operation==='qemu-base-prepare'){observation.ubuntu='ready';all.qemu.image_ready=true;return Response.json({image_ready:true,verified:true});}
+    if(req.operation==='paseo-cache-prepare'){
+      if(badReceipt)return Response.json({state:'verified-cache',installed:true});
+      observation.paseo='ready';return Response.json({state:'verified-cache',component:'relyra-guest-paseo',version:'0.22.4',arch:'arm64',installed:false});
+    }
+    return Response.json(all);
+  }});
+  try{
+    await import('./app.js?first-setup');
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const nodes=()=>[...root.all()],find=t=>nodes().find(n=>n.tag==='button'&&n.words===t);
+    const click=async t=>{const b=find(t);assert(b,t);assert(!b.disabled,t);await b.handlers.click();};
+    assert.deepEqual(calls.map(c=>c.operation),['catalog','onboarding-status']);
+    assert(root.words.includes('Начнём с подготовки среды'));
+    assert(find('Продолжить без Paseo').disabled);
+    await click('Подготовить образ Ubuntu');assert(!calls.some(c=>c.operation==='qemu-base-prepare'));
+    allow=true;await click('Подготовить образ Ubuntu');
+    assert.deepEqual(calls.find(c=>c.operation==='qemu-base-prepare'),{name:'',operation:'qemu-base-prepare',source:'official'});
+    assert(!find('Продолжить без Paseo').disabled);assert(!calls.some(c=>c.operation==='paseo-cache-prepare'));
+    await click('Продолжить без Paseo');assert(root.words.includes('Локальные VM'));
+    await click('Настройка');assert(root.words.includes('Контрольная сумма образа подтверждена'));
+    allow=false;await click('Подготовить кеш Paseo');assert(!calls.some(c=>c.operation==='paseo-cache-prepare'));
+    const source=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='local'));source.value='local';source.handlers.change();
+    nodes().find(n=>n.tag==='input'&&n.placeholder==='/абсолютный/путь/к/архивам').value='/private/offline-artifacts';
+    badReceipt=true;await click('Подготовить кеш Paseo');assert(root.words.includes('Подготовка не подтверждена'));
+    assert(!find('Продолжить без Paseo').disabled);
+    badReceipt=false;await click('Подготовить кеш Paseo');
+    assert.deepEqual(calls.filter(c=>c.operation==='paseo-cache-prepare').at(-1),{name:'',operation:'paseo-cache-prepare',source:'local',path:'/private/offline-artifacts'});
+    assert(root.words.includes('Оба официальных архива проверены'));assert(find('Перейти к созданию VM'));
+    assert(!calls.some(c=>c.operation==='qemu-create'||c.operation==='qemu-paseo-stage'));
+    observation.ubuntu='invalid';await click('Проверить зависимости');assert(root.words.includes('Существующий кеш не прошёл проверку'));assert(find('Перейти к созданию VM').disabled);
+    observation.ubuntu='ready';observation.qemu=false;all.qemu.available=false;await click('Проверить зависимости');assert(root.words.includes('brew install qemu'));assert(find('Перейти к созданию VM').disabled);
+  }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
+});

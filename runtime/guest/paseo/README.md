@@ -54,10 +54,10 @@ Tests: `node --test runtime/guest/paseo/verify-pack.test.mjs`.
 
 ## Reusable host cache and explicit native VM stage
 
-Linux ARM64 only, via an ordinary owner-authenticated local Runtime API. No
-network is contacted by cache preparation or the VM stage. Obtain the two exact
-official layers from the published GHCR image (layer SHA256 and byte lengths
-are pinned above and in the native cache implementation). Do not redistribute
+Linux ARM64 only, via an ordinary owner-authenticated local Runtime API. The
+stopped CLI import and VM stage are offline. The owner setup tab can also
+explicitly acquire these exact official layers from the published GHCR image
+(layer SHA256 and byte lengths are pinned above and in the native cache implementation). Do not redistribute
 the proprietary harnesses, provider profiles or the test-only agent fixture.
 
 1. Initialize the selected native Runtime data root once, then stop Runtime
@@ -132,3 +132,16 @@ provider setup and service start are not supported. An older binary with
 strict preference decoding cannot read a preference entry containing the new
 opt-in field: this development checkpoint does not claim downgrade schema
 compatibility. Non-opt-in entries omit the new field.
+
+### Owner setup tab
+
+The stopped-only offline import remains available. In the authenticated owner
+panel, **Настройка → Подготовить кеш Paseo** also admits explicit acquisition or
+local import into the active Runtime's private cache. The official download is
+limited to the two compiled layer SHA-256 digests and sizes from the public
+`getpaseo/paseo` OCI registry; the anonymous pull token is never retained. Hashes
+are verified before exclusive read-only publication and on later setup checks.
+No external account or service is required. The same setup lease serializes
+Ubuntu and Paseo preparation, and a stopped Runtime cancels transfers at the
+next bounded check. Preparation does not stage a VM or start a daemon. The
+optional first-boot checkbox and manual VM package stage remain separate actions.

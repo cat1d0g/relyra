@@ -57,6 +57,24 @@ impl Owner {
     fn execute(&self, data: Value, permit: OwnerPermit) -> Result<Reply> {
         let reply = match data["operation"].as_str().ok_or(Error::Invalid)? {
             "host-command-stop" => self.stops.request(data, permit)?,
+            "onboarding-status" => {
+                if data["name"] != "" || data.as_object().is_none_or(|o| o.len() != 2) { return Err(Error::Invalid); }
+                let _lease = self.base_preparation.try_lock().map_err(|_| Error::Project("Setup preparation already running"))?;
+                let root = self.lock()?.setup_root()?;
+                let target = lyra_runtime_core::HostTarget::current().map_err(Error::Project)?;
+                let qemu = crate::binary(&target).is_ok();
+                let image_tool = crate::disk_provision::tool().is_ok();
+                let ssh = Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file();
+                json!({"qemu":qemu,"image_tool":image_tool,"ssh":ssh,
+                    "curl":Path::new("/usr/bin/curl").is_file(),
+                    "ubuntu":crate::release_bundle::guest_pack::setup_status(&root)?,
+                    "paseo":crate::release_bundle::paseo_pack::setup_status(&root)?})
+            }
+            "paseo-cache-prepare" => {
+                let _lease = self.base_preparation.try_lock().map_err(|_| Error::Project("Setup preparation already running"))?;
+                let plan = self.lock()?.prepare_paseo(data, permit)?;
+                plan.run(&self.base_cancel)?
+            }
             "qemu-base-prepare" => {
                 let _lease = self.base_preparation.try_lock().map_err(|_| Error::Project("Ubuntu image preparation already running"))?;
                 let plan = self.lock()?.prepare_guest_base(data, permit)?;

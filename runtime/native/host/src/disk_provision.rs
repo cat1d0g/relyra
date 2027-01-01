@@ -216,7 +216,7 @@ fn capacity(f: &File, overlay: bool) -> Result<u64> {
     }
     Ok(bytes)
 }
-fn tool() -> Result<&'static str> {
+pub(crate) fn tool() -> Result<&'static str> {
     let candidates: &[&str] = if cfg!(target_os = "macos") {
         &["/opt/homebrew/bin/qemu-img", "/usr/local/bin/qemu-img"]
     } else {

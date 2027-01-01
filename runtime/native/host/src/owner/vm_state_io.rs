@@ -75,6 +75,9 @@ impl StateRoot {
     pub(crate) fn owner_vm_gateway_cache(&self) -> Result<File> {
         self.walk_checked(&Self::parts("cache/bin")?, true)
     }
+    pub(crate) fn owner_setup_cache(&self) -> Result<File> {
+        self.walk_checked(&Self::parts("cache")?, true)
+    }
     pub(crate) fn owner_vm_cache(&self) -> Result<File> {
         self.walk_checked(&Self::parts("cache/images")?, true)
     }

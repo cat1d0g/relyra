@@ -104,7 +104,8 @@ private immutable base uses copy-on-write cloning when safe and supported,
 otherwise the existing byte-copy path is used. It never clones a booted VM.
 
 Optional official Linux ARM64 Paseo/Node packages can be prepared once in the
-initialized, stopped state's private cache. See [Paseo package staging](guest/paseo/README.md).
+owner setup tab or imported through the initialized, stopped state's private
+cache. See [Paseo package staging](guest/paseo/README.md).
 The VM card then offers an explicit offline stage action after local SSH
 verification on a clean, isolated VM. This does not start the daemon,
 configure a provider, or enable networking. An optional first-boot checkbox for newly created isolated VM stages the
@@ -115,3 +116,33 @@ hosted package mirror is not claimed.
 Development state compatibility: older strict preference schemas cannot read
 entries containing the new first-boot field. Do not downgrade to an older
 pre-feature build after using this opt-in without a compatible state backup.
+
+## First-run setup in the owner panel
+
+A new installation with no registered VMs opens **Настройка** automatically.
+The tab remains available at any time. It checks QEMU and `qemu-img` before
+VM creation; the panel itself can start before QEMU is installed. On macOS,
+if Homebrew is already installed, run `brew install qemu` yourself and click
+**Проверить зависимости**. No installer, sudo, arbitrary command or system
+package change is triggered by the setup page.
+
+Use the separate buttons to prepare the original pinned Ubuntu Minimal 24.04
+LTS image and (optionally) the two verified official Paseo 0.22.4 ARM64 archives.
+Each download requires an explicit owner click; local exact inputs remain
+available. The Paseo download uses only the two compiled OCI blob digests from
+`ghcr.io/getpaseo/paseo`, an anonymous public-registry token, and bounded HTTPS.
+Neither an account nor a provider is configured, and no guest or daemon starts.
+The preparation verifies hashes, retains immutable files, and never overwrites
+corrupt entries. The owner setup status re-verifies actual bytes instead of
+assuming an existing file is valid. Restart or return to **Настройка** to resume.
+The optional Paseo step can be skipped; a verified cache may later be explicitly
+staged in an isolated VM using the existing VM controls.
+
+CI can exercise the real fresh launcher and unavailable/corrupt inputs without
+network or a VM. Exact local fixtures or official acquisition are opt-in:
+
+```sh
+node test-rust-onboarding.mjs /absolute/private/dist
+node test-rust-onboarding.mjs /absolute/private/dist /absolute/original.img /absolute/private/paseo-artifacts
+node test-rust-onboarding.mjs /absolute/private/dist --official-ubuntu --official-paseo
+```

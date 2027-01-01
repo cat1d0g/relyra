@@ -421,3 +421,12 @@ label.search-field { display:flex; align-items:center; gap:8px; border:1px solid
 
 .vm-filter-grid[hidden],.vm-filter-category .clean-field[hidden]{display:none}
 
+
+/* First-run setup shares the standard cards and actions. */
+.setup-heading {display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.setup-heading .badge {margin-left:auto}
+.setup-number {display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;color:var(--accent);background:#352941;font-weight:700}
+.setup-dependencies {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px}
+.setup-dependency {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#15141d;color:var(--muted);font-size:13px}
+.setup-dependency strong {color:#ebc786;font-size:12px;white-space:nowrap}
+.setup-dependency .setup-ok {color:var(--green)}

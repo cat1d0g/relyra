@@ -35,7 +35,7 @@ fn capabilities() -> Value {
         Path::new("/usr/bin/zenity")
     };
     json!({
-        "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
+        "onboarding": true, "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
         "folder_picker": picker.is_file(), "project_preview": true,
         "console_read": true, "console_input": true, "project_mounts": true, "skills": true, "stopped_worktrees": true,
         "approved_proxy": true, "persistent_vm_preferences": true, "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "network": false, "agent_tools": false, "dispatch_queue": true,
@@ -93,7 +93,8 @@ impl LocalOwner {
         let state = Arc::new(StateRoot::open_local(root, source, home, &scope)?);
         let skills = CleanSkills::new(state.clone(), home.to_owned(), protected.to_owned())?;
         let target = HostTarget::current().map_err(Error::Project)?;
-        crate::binary(&target)?;
+        // The owner UI is available before QEMU is installed. Actual VM
+        // creation/start still verifies the required executables.
         let endpoints = match std::env::var_os("LYRA_RUST_MCP_ENDPOINTS_DIR") {
             None => None,
             Some(raw) => {
@@ -202,6 +203,14 @@ impl LocalOwner {
         self.runtime.pool.verify_owner()?;
         self.runtime.verify_pinned_projects()?;
         crate::release_bundle::guest_pack::OwnerBasePlan::new(self.runtime.root.clone(), data, permit)
+    }
+    pub(crate) fn setup_root(&self) -> Result<Arc<StateRoot>> {
+        self.runtime.pool.verify_owner()?;
+        self.runtime.verify_pinned_projects()?;
+        Ok(self.runtime.root.clone())
+    }
+    pub(crate) fn prepare_paseo(&self, data: Value, permit: OwnerPermit) -> Result<crate::release_bundle::paseo_pack::OwnerPaseoPlan> {
+        crate::release_bundle::paseo_pack::OwnerPaseoPlan::new(self.setup_root()?, data, permit)
     }
     pub(crate) fn bind_console(&mut self, gate: crate::desktop_authority::LocalGate) -> Result<()> {
         self.runtime.pool.bind_clean_console(gate)
@@ -316,6 +325,7 @@ impl LocalOwner {
         qemu["write_ready"] = json!(true);
         qemu["native_rust"] = json!(true);
         qemu["capabilities"] = capabilities();
+        qemu["available"] = json!(crate::binary(&self.runtime.target).is_ok() && crate::disk_provision::tool().is_ok());
         qemu["capabilities"]["build_plan"] = json!(self.build_plan_enabled);
         qemu["capabilities"]["host_command"] = json!(
             cfg!(target_os = "macos")
@@ -600,6 +610,10 @@ impl LocalOwner {
         if matches!(op,"qemu-resource-save"|"qemu-network-save"|"qemu-filter-save"|"qemu-environment-save"){let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();return self.save_preferences(&name,data,&permit);}
         if op.starts_with("project-group")||op.starts_with("project-folder-")||op.starts_with("project-common-")||op.starts_with("project-working-")||op.starts_with("project-git-"){return self.group_operation(data,permit);}
         if matches!(op,"add"|"remove"|"share-project"|"qemu-configure-shares") && self.group_active()?{return Err(Error::Project("Управление общим доступом перенесено в Проекты"));}
+        if matches!(op,"qemu-create"|"qemu-create-configured") {
+            crate::binary(&self.runtime.target)?;
+            crate::disk_provision::tool()?;
+        }
         let paseo_first_boot=if matches!(op,"qemu-create"|"qemu-create-configured") {
             match data.as_object_mut().ok_or(Error::Invalid)?.remove("paseo_first_boot"){
                 None|Some(Value::Bool(false))=>false,

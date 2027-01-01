@@ -1,0 +1,141 @@
+name: relyra CI (Apple Silicon)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# PR code runs with read-only access on an ephemeral GitHub-hosted runner.
+# Neither an update-signing key nor release creation permissions belong here.
+permissions:
+  contents: read
+
+concurrency:
+  group: relyra-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    defaults:
+      run:
+        shell: bash
+        working-directory: runtime
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare private test workspace and toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          umask 077
+          work=$(mktemp -d /private/tmp/relyra-ci.XXXXXXXX)
+          work=$(cd "$work" && pwd -P)
+          mkdir -m 700 "$work/target" "$work/candidate"
+          {
+            echo "RELYRA_CI_WORK=$work"
+            echo "CARGO_TARGET_DIR=$work/target"
+            echo "TMPDIR=$work"
+          } >> "$GITHUB_ENV"
+          rustup toolchain install 1.98.1 --profile minimal --target aarch64-unknown-linux-musl
+          rustup default 1.98.1
+          rustc --version
+          rustup target list --installed
+          node --version
+
+      - name: Fetch locked build dependencies
+        run: |
+          set -euo pipefail
+          # build-rust.sh deliberately compiles in offline mode.
+          for manifest in native native/host guest/dispatch guest/harness guest/relay; do
+            cargo fetch --locked --manifest-path "$manifest/Cargo.toml"
+          done
+          cargo fetch --locked --target aarch64-unknown-linux-musl --manifest-path guest/relay/Cargo.toml
+          npm ci --prefix dispatcher-sdk --ignore-scripts --no-audit --no-fund
+
+      - name: Rust checks and tests
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          for manifest in native native/host guest/dispatch guest/harness guest/relay; do
+            cargo check --offline --locked --manifest-path "$manifest/Cargo.toml"
+            cargo test --offline --locked --manifest-path "$manifest/Cargo.toml" -- --test-threads=1
+          done
+
+      - name: UI, plugin and SDK tests
+        run: |
+          set -euo pipefail
+          node --check ui/app.js
+          node --test --test-timeout=60000 paseo_guest.test.mjs ui/*.test.mjs paseo-*-plugin/*.test.mjs dispatcher-sdk/*.test.mjs guest/paseo/*.test.mjs
+          node test_sdk_receipts.mjs > "$RELYRA_CI_WORK/receipts.json"
+          node -e '
+            const rows = require(process.argv[1]);
+            const actual = rows.map(([op, code, body]) => [op, code, JSON.parse(body).ok]);
+            const expected = ["create","create","create","status","status","cancel","notify","notify","notify"]
+              .map((op,i) => [op, Number([1,2,8].includes(i)), ![1,2,8].includes(i)]);
+            require("node:assert/strict").deepEqual(actual, expected);
+            console.log("OK: 9 synthetic SDK receipts");
+          ' "$RELYRA_CI_WORK/receipts.json"
+
+      - name: Build sealed distribution
+        run: |
+          set -euo pipefail
+          sh build-rust.sh "$RELYRA_CI_WORK/dist"
+
+      - name: Owner and recovery smoke
+        run: |
+          set -euo pipefail
+          node test-rust-owner.mjs "$RELYRA_CI_WORK/dist"
+          node test-rust-runtime-recovery.mjs "$RELYRA_CI_WORK/dist"
+          node test-rust-release-owner.mjs "$RELYRA_CI_WORK/dist"
+          node test-rust-onboarding.mjs "$RELYRA_CI_WORK/dist"
+
+      - name: Archive and validate sealed build
+        run: |
+          set -euo pipefail
+          umask 077
+          candidate="$RELYRA_CI_WORK/candidate"
+          archive=relyra-build-macos-aarch64-unsigned.tar.gz
+          # GitHub's artifact ZIP does not preserve file modes/timestamps.
+          # A PAX archive is required for the native sealed distribution.
+          /usr/bin/tar -cz --format pax --no-xattrs --no-acls --no-fflags --no-mac-metadata \
+            --uid 0 --gid 0 --uname root --gname wheel -f "$candidate/$archive" -C "$RELYRA_CI_WORK" dist
+          (cd "$candidate" && shasum -a 256 "$archive" > "$archive.sha256")
+          git rev-parse HEAD > "$candidate/COMMIT.txt"
+          rustc --version > "$candidate/RUST_VERSION.txt"
+          node --version > "$candidate/NODE_VERSION.txt"
+          mkdir -m 700 "$RELYRA_CI_WORK/unpacked"
+          /usr/bin/tar -xpf "$candidate/$archive" --no-same-owner -C "$RELYRA_CI_WORK/unpacked"
+          # Smoke the actual unpacked artifact, not only the build tree. Native
+          # install checks exact mode/mtime; pack verifies files and private paths.
+          dist="$RELYRA_CI_WORK/unpacked/dist"
+          node test-rust-install-layout.mjs "$dist"
+          node release/pack.test.mjs "$dist"
+          shasum -a 256 "$dist/bundle/bundle.json" | awk '{print $1}' > "$candidate/BUNDLE_PIN.txt"
+
+      - name: Retain unsigned candidate (manual main run only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relyra-unsigned-macos-aarch64-${{ github.sha }}
+          path: ${{ env.RELYRA_CI_WORK }}/candidate/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

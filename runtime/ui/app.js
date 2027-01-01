@@ -1,7 +1,7 @@
 // The shipped module is also the source. All mutations are owner-scoped POSTs.
 const operations = new Set([
   "project-folder-inspect","project-working-dir","project-working-clear","project-folder-as-working","project-git-init","project-common-add","project-common-mode","project-common-remove","project-groups-init","project-groups-sync","project-group-create","project-group-rename","project-group-toggle","project-group-remove","project-folder-add","project-folder-mode","project-folder-main","project-folder-remove",
-  "release-update-status","release-auto-configure",
+  "onboarding-status","paseo-cache-prepare","release-update-status","release-auto-configure",
   "dispatch-queue","shell-proposal-inbox","catalog", "choose", "add", "remove", "preview-share", "share-project", "qemu-catalog",
   "qemu-paseo-stage", "qemu-base-prepare", "qemu-create", "qemu-create-configured", "qemu-configure-hardware", "qemu-configure-shares", "qemu-resize-disk", "qemu-resource-save", "qemu-network-save", "qemu-network-check", "qemu-environment-save", "qemu-filter-save", "qemu-filter-preview", "qemu-filter-discover",
   "qemu-proxy-prepare","qemu-proxy-start","qemu-proxy-revoke","qemu-proxy-shell-proposal-prepare","qemu-proxy-shell-proposal-start",
@@ -248,13 +248,22 @@ export function ownerOutputExcerpt(s){
  }
  return {value,truncated,escaped};
 }
+// Only backend observations can mark a setup step ready. Invalid or
+// incomplete replies never become a positive receipt in the UI.
+export function checkedSetup(value){
+  if(!exactProposal(value,["qemu","image_tool","ssh","curl","ubuntu","paseo"])||
+    ![value.qemu,value.image_tool,value.ssh,value.curl].every(v=>typeof v==="boolean")||
+    !["ready","missing","invalid"].includes(value.ubuntu)||
+    !["ready","missing","invalid","unsupported"].includes(value.paseo))return null;
+  return value;
+}
 function launch() {
   const page=document.querySelector("#root"),token=document.querySelector('meta[name="lyra-token"]').content;
   let storage;try{storage=sessionStorage;}catch{}
   let owner;try{owner=ownerFromLink(token,location,history,storage);}catch{owner=null;}
   const api=client(token,owner);
-  const tabs={projects:"Проекты",vms:"Виртуальные машины",host:"Host Shell",approvals:"Подтверждения",paseo:"Paseo",updates:"Обновления"};
-  let tab="projects", catalog=null, releaseUpdate=null, busy=false, closeConsole=()=>{}, clearManagement=()=>{}, clearProxyReview=()=>{};
+  const tabs={setup:"Настройка",projects:"Проекты",vms:"Виртуальные машины",host:"Host Shell",approvals:"Подтверждения",paseo:"Paseo",updates:"Обновления"};
+  let tab="projects", catalog=null, releaseUpdate=null, setup=null, firstLoad=true, busy=false, closeConsole=()=>{}, clearManagement=()=>{}, clearProxyReview=()=>{};
   let pendingHostPlan=null,renderRevision=0,hostProject="";
   const requireNoHostPlan=()=>{if(pendingHostPlan)throw Error("Сначала отмените или завершите текущий подтверждаемый план Host Shell.");};
   const nav=el("nav",{}), content=el("div",{class:"clean-stack"}), status=text(""), progress=text("");
@@ -277,7 +286,12 @@ function launch() {
     const nextCatalog=await api("catalog");
     if(!Array.isArray(nextCatalog.projects)||!Array.isArray(nextCatalog.qemu?.vms))
       throw Error("Некорректный каталог Runtime.");
+    if(firstLoad&&nextCatalog.qemu.capabilities?.onboarding===true&&nextCatalog.qemu.vms.length===0)next="setup";
+    firstLoad=false;
     if(next==="updates"){try{releaseUpdate=await api("release-update-status");}catch{releaseUpdate={state:"unavailable"};}}
+    if(next==="setup"){
+      try{setup=checkedSetup(await api("onboarding-status"));}catch(e){setup=null;notice(e.message||"Не удалось проверить подготовку",true);}
+    }
     catalog=nextCatalog;tab=next;render();
   }
   async function apply(op,name,data,confirmText) {
@@ -918,6 +932,45 @@ function launch() {
     const cpu=number(1,8,vm.cpus??2),ram=options([1,2,4,8].map(n=>[n*1024,n+" ГиБ"]),vm.memory_mib??4096);
     return {view:group(field("Процессоры",cpu),field("Оперативная память",ram)),get:()=>({cpus:cpu.valueAsNumber,memory:Number(ram.value)})};
   }
+  function setupPage(){
+    if(catalog.qemu.capabilities?.onboarding!==true)return [card(head("Настройка relyra"),text("Пошаговая настройка недоступна для этой версии Runtime."),button("В проекты",()=>load("projects")))];
+    if(!setup)return [card(head("Настройка relyra"),text("Не удалось подтвердить состояние подготовки."),group(button("Проверить ещё раз",()=>load("setup"),false,true),button("Настрою позже",()=>load("projects"))))];
+    const u=setup;
+    const deps=u.qemu&&u.image_tool, required=deps&&u.ubuntu==="ready";
+    const label={ready:"Готово",missing:"Не подготовлено",invalid:"Требуется проверка",unsupported:"Недоступно"};
+    const badge=(state)=>el("span",{class:"badge"+(state==="ready"?" running":"")},label[state]);
+    const step=(n,title,state,...body)=>card(el("div",{class:"setup-heading"},el("span",{class:"setup-number"},String(n)),head(title),badge(state)),...body);
+    const prep=(kind,state)=>{
+      const ubuntu=kind==="ubuntu";
+      const source=options([["official",ubuntu?"Оригинальный релиз Ubuntu":"Официальные пакеты Paseo (GHCR)"],["local",ubuntu?"Локальный официальный образ":"Локальная папка с архивами"]],"official");
+      const path=input(ubuntu?"/абсолютный/путь/к/образу.img":"/абсолютный/путь/к/архивам");
+      const pathField=field(ubuntu?"Файл в приватной папке":"Приватная папка с двумя архивами",path);pathField.hidden=true;
+      source.addEventListener("change",()=>{pathField.hidden=source.value!=="local";});
+      if(state==="ready")return [text(ubuntu?"Контрольная сумма образа подтверждена.":"Оба официальных архива проверены. Можно подготовить их в новой изолированной VM."),button("Проверить ещё раз",()=>load("setup"))];
+      if(state==="unsupported")return [text("Этот пакет Paseo пока доступен только для ARM64. Шаг можно пропустить.")];
+      if(state==="invalid")return [text("Существующий кеш не прошёл проверку. relyra не перезаписывает такие файлы. Проверьте кеш вручную перед повторной подготовкой."),button("Проверить ещё раз",()=>load("setup"))];
+      return [field("Источник",source),pathField,button(ubuntu?"Подготовить образ Ubuntu":"Подготовить кеш Paseo",async()=>{
+        const selected=source.value, localPath=path.value.trim();
+        if(selected==="local"&&!localPath.startsWith("/"))throw Error("Укажите абсолютный путь.");
+        if(selected==="official"&&!u.curl)throw Error("Системный curl не найден. Выберите локальный источник.");
+        const message=ubuntu?"Скачать неизменённый образ Ubuntu из закреплённого релиза и проверить SHA-256?":"Скачать два официальных архива Paseo 0.22.4 и Node (около 96 МБ) из GHCR и проверить SHA-256?";
+        if(selected==="official"&&!window.confirm(message))return;
+        progress.textContent=ubuntu?"Подготовка и проверка образа Ubuntu…":"Подготовка и проверка официальных пакетов Paseo…";
+        const ready=await api(ubuntu?"qemu-base-prepare":"paseo-cache-prepare","",selected==="local"?{source:selected,path:localPath}:{source:selected});
+        if(ubuntu?ready.image_ready!==true||ready.verified!==true:ready.state!=="verified-cache"||ready.component!=="relyra-guest-paseo"||ready.version!=="0.22.4"||ready.arch!=="arm64"||ready.installed!==false)throw Error("Подготовка не подтверждена.");
+        await load("setup");
+      },false,true)];
+    };
+    return [card(el("h2",{},"Начнём с подготовки среды"),text("Три независимых шага. Ничего не скачивается без вашего действия; готовые проверенные файлы используются повторно.")),
+      step(1,"Зависимости",deps?"ready":"missing",
+        el("div",{class:"setup-dependencies"},...[["QEMU",u.qemu],["qemu-img",u.image_tool],["Локальный SSH (для Paseo)",u.ssh],["curl (для скачивания)",u.curl]].map(([name,ok])=>el("div",{class:"setup-dependency"},el("span",{},name),el("strong",{class:ok?"setup-ok":""},ok?"Найден":"Не найден")))),
+        ...(!deps?[text("Если на macOS уже установлен Homebrew, выполните в терминале команду ниже. relyra ничего не устанавливает на хост без вашего участия."),el("code",{class:"path"},"brew install qemu")]:[]),
+        button("Проверить зависимости",()=>load("setup"))),
+      step(2,"Ubuntu Minimal 24.04 LTS",u.ubuntu,text("Проверенный оригинальный образ нужен для создания VM. Скачивается один раз на компьютер, а не внутрь гостевой системы."),...prep("ubuntu",u.ubuntu)),
+      step(3,"Paseo 0.22.4 · необязательно",u.paseo,text("Подготавливает общий кеш Linux ARM64 (около 96 МБ). На медленном соединении загрузка может занять несколько минут. Ни демон, ни провайдеры не запускаются, аккаунты не настраиваются. Позже пакеты можно явно подготовить в VM."),...prep("paseo",u.paseo)),
+      card(text(required?"Всё необходимое для создания VM готово.":"Для создания VM необходимы QEMU, qemu-img и проверенный образ Ubuntu."),
+        group(button(u.paseo==="ready"?"Перейти к созданию VM":"Продолжить без Paseo",()=>load("vms"),!required,true),button("Настрою позже",()=>load("projects"))))];
+  }
   function vmPage(){
     let updatePaseoOpt=()=>{};
     const suffix=input("demo"),size=number(3,1024,16),h=hw(),m=globalProjects()?null:mounts([],()=>updatePaseoOpt());
@@ -928,11 +981,12 @@ function launch() {
     const paseoFirst=el("input",{type:"checkbox",checked:false});
     const paseoFirstHint=text("");
     const selectedMounts=()=>m?m.get():globalMounts();
-    const canPaseoFirst=()=>paseoFirstSupported&&supported&&management.checked&&selectedMounts().length===0;
+    const knownPaseoMissing=setup!==null&&setup.paseo!=="ready";
+    const canPaseoFirst=()=>paseoFirstSupported&&supported&&management.checked&&selectedMounts().length===0&&!knownPaseoMissing;
     updatePaseoOpt=()=>{
       paseoFirst.disabled=!canPaseoFirst();
       if(paseoFirst.disabled)paseoFirst.checked=false;
-      paseoFirstHint.textContent=!supported||!management.checked?"Включите локальное SSH-управление.":selectedMounts().length?"На первый запуск не должны подключаться проекты и общие папки.":"Runtime дополнительно проверит отсутствие подключений Skills и других ресурсов.";
+      paseoFirstHint.textContent=knownPaseoMissing?"Сначала подготовьте и проверьте кеш Paseo в разделе «Настройка».":!supported||!management.checked?"Включите локальное SSH-управление.":selectedMounts().length?"На первый запуск не должны подключаться проекты и общие папки.":"Runtime дополнительно проверит отсутствие подключений Skills и других ресурсов.";
     };
     management.addEventListener("change",updatePaseoOpt);
     updatePaseoOpt();
@@ -946,7 +1000,7 @@ function launch() {
       ...(initialEnvironment?[head("Регион, язык и время"),initialEnvironment.view,text("Окружение будет применено автоматически при первом запуске. Для этого необходим локальный канал SSH.")]:[]),
       el("label",{class:"clean-actions"},management," Локальное SSH-управление"),
       text(supported?"Только при создании VM. Подключение с компьютера к Ubuntu через loopback; выход VM в интернет не включается.":"Локальное SSH-управление пока недоступно в Runtime."),
-      ...(paseoFirstSupported?[el("label",{class:"clean-actions"},paseoFirst," Подготовить пакеты Paseo при первом запуске"),text("Проверенный локальный кэш пакетов должен быть предварительно импортирован офлайн-командой CLI. Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются."),paseoFirstHint]:[]),
+      ...(paseoFirstSupported?[el("label",{class:"clean-actions"},paseoFirst," Подготовить пакеты Paseo при первом запуске"),text(catalog.qemu.capabilities?.onboarding===true?"Проверенный кеш пакетов можно подготовить в разделе «Настройка». Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются.":"Проверенный локальный кэш пакетов должен быть предварительно импортирован офлайн-командой CLI. Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются."),...(catalog.qemu.capabilities?.onboarding===true?[button("Открыть настройку Paseo",()=>load("setup"))]:[]),paseoFirstHint]:[]),
       ...(m?[m.view]:[text("Папки подключаются по общим настройкам в разделе «Проекты».")]),...(needsBase&&baseSupported?[head("Базовый образ Ubuntu"),text("При первом создании Runtime подготовит закреплённый неизменённый образ Ubuntu. Загрузка выполняется на компьютере из закреплённого релиза Ubuntu. Если он недоступен, выберите тот же образ локально. GitHub-источник доступен только после публикации оригинальных образов."),field("Источник",baseSource),basePathField]:[text(needsBase?"Нужен проверенный базовый образ в локальном кеше Runtime.":"Базовый образ в кеше. Runtime проверит контрольную сумму при создании VM.")]),
       button("Создать",async()=>{
         const environment=initialEnvironment?.get();
@@ -965,8 +1019,8 @@ function launch() {
         const configured=!!environment&&management.checked;
         if(requestedPaseo&&(!paseoFirst.checked||!canPaseoFirst()))throw Error("Параметры подготовки Paseo изменились. Проверьте форму и повторите создание.");
         await apply(configured?"qemu-create-configured":"qemu-create","lyra-qemu-"+suffix.value,{...h.get(),disk_gib:size.valueAsNumber,network:"offline",...(supported?{ssh:management.checked}:{}),projects:selectedMounts(),...(configured?{environment}:{}),...(requestedPaseo?{paseo_first_boot:true}:{})});
-      },false,true));
-    return [card(head("Локальные VM"),text("Ubuntu · без прямого выхода в сеть · UTC"),create),
+      },catalog.qemu.available===false,true));
+    return [card(head("Локальные VM"),text("Ubuntu · без прямого выхода в сеть · UTC"),...(catalog.qemu.available===false?[text("Не найдены зависимости для создания VM."),button("Открыть настройку",()=>load("setup"),false,true)]:[]),create),
       ...(catalog.qemu.errors||[]).map(e=>card(head(e.name),text(e.error))),
       ...catalog.qemu.vms.map(vmCard)];
   }
@@ -1868,7 +1922,7 @@ function launch() {
     clearProxyReview();clearProxyReview=()=>{};clearManagement();closeConsole();nav.replaceChildren(...Object.entries(tabs).map(([k,v])=>el("button",{type:"button",class:"nav"+(tab===k?" active":""),onclick:()=>act(()=>load(k))},v)));
     title.textContent=tab==="projects"?"Проекты":tabs[tab];crumb.textContent="relyra Runtime / "+tabs[tab];
     content.replaceChildren(...(!owner?[card(head("Нужна ссылка владельца"),text("Откройте полную ссылку, напечатанную в терминале при запуске Runtime."))]:
-      !catalog?[text("Загрузка каталога…")]:tab==="projects"?projectPage(imported):tab==="vms"?vmPage():tab==="host"?hostShellPage(imported):tab==="approvals"?approvalsPage():tab==="updates"?updatePage():paseoPage()));
+      !catalog?[text("Загрузка каталога…")]:tab==="setup"?setupPage():tab==="projects"?projectPage(imported):tab==="vms"?vmPage():tab==="host"?hostShellPage(imported):tab==="approvals"?approvalsPage():tab==="updates"?updatePage():paseoPage()));
     if(imported)document.getElementById?.("vm-shell-import-"+imported.context.project)?.scrollIntoView?.({block:"start"});
     for(const b of nav.children)b.disabled=!owner;
   }

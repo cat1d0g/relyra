@@ -70,7 +70,13 @@ fn binary(target: &lyra_runtime_core::HostTarget) -> Result<PathBuf> {
         if cfg!(windows) { ".exe" } else { "" }
     );
     let path = std::env::var_os("PATH").unwrap_or_default();
-    for dir in std::env::split_paths(&path) {
+    // Finder-launched .command can inherit only the stock system PATH.
+    // Recognize the standard Homebrew install locations as the image tool does.
+    let mut directories = std::env::split_paths(&path).collect::<Vec<_>>();
+    if cfg!(target_os = "macos") {
+        directories.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    }
+    for dir in directories {
         let candidate = dir.join(&name);
         if candidate.is_file() {
             #[cfg(unix)]

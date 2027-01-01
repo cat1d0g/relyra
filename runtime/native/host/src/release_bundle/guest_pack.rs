@@ -75,7 +75,7 @@ fn publish(
 ) -> io::Result<()> {
     publish_checked(parent, leaf, mode, write, || Ok(()))
 }
-fn publish_checked(
+pub(super) fn publish_checked(
     parent: &Tree,
     leaf: &OsStr,
     mode: u32,
@@ -256,6 +256,10 @@ fn download_from_known(
             "*",
             "--connect-timeout",
             "15",
+            "--speed-time",
+            "20",
+            "--speed-limit",
+            "1024",
             "--max-time",
             &seconds.to_string(),
             "--max-filesize",
@@ -288,6 +292,27 @@ fn download_from_known(
     }
     Ok(())
 }
+/// Verify the actual pinned image only when opening the setup wizard. The
+/// ordinary catalog remains metadata-only and VM creation verifies separately.
+pub(crate) fn setup_status(root: &crate::state::StateRoot) -> Result<&'static str> {
+    root.verify()?;
+    let cache = Tree::open(&root.path().join("cache/images"))?;
+    if !same(&cache.fd.metadata()?, &root.owner_vm_cache()?.metadata()?) {
+        return Err(Error::UnsafeDirectory);
+    }
+    let (filename, pin) = lyra_runtime_core::vm_image::release(cloud_arch(Target::current()?)).ok_or(Error::Invalid)?;
+    let state = match stream_checked(&cache, OsStr::new(filename), pin, io::sink()) {
+        Ok(()) => "ready",
+        Err(e) if e.kind() == io::ErrorKind::NotFound => "missing",
+        Err(_) => "invalid",
+    };
+    root.verify()?;
+    if !same(&cache.fd.metadata()?, &root.owner_vm_cache()?.metadata()?) {
+        return Err(Error::UnsafeDirectory);
+    }
+    Ok(state)
+}
+
 /// Owner-authenticated first-VM preparation uses exactly the compiled recipe
 /// of this already verified Runtime. No guest or serialized URL can enter it.
 enum OwnerBaseSource {
@@ -374,7 +399,7 @@ impl OwnerBasePlan {
     }
     pub(crate) fn run(self, cancel: &std::sync::atomic::AtomicBool) -> Result<serde_json::Value> {
         self.root.verify()?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let bounded = |writer| CancellableWriter {
             writer,
             cancel,
@@ -411,7 +436,7 @@ impl OwnerBasePlan {
                             matches!(self.source, OwnerBaseSource::Mirror),
                             self.pin,
                             &mut out,
-                            120,
+                            300,
                         )?;
                     }
                     out.check()
