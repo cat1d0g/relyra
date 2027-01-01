@@ -61,7 +61,7 @@ export function machinesFeatures(session) {
       </button>
     );
     const remove = projectIcon(
-      "×",
+      "trash",
       "Удалить VM",
       async () => {
         if (!(await ask("Удалить виртуальную машину «" + vmTitle(name) + "»?"))) return;

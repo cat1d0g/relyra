@@ -333,7 +333,7 @@ export function privacyFeatures(session) {
                 {target && <td>{present(target)}</td>}
                 <td className="vm-filter-delete-col">
                   {projectIcon(
-                    "×",
+                    "trash",
                     "Удалить правило " + (i + 1),
                     () => {
                       rows.splice(i, 1);

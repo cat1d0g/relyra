@@ -44,6 +44,13 @@ try {
  const created=await api("project-group-create",{title:"Path test"});const id=created.project_groups[0].id;
  const result=await api("project-folder-add",{id,path:project+"/",mode:"read-write"});
  assert.equal(result.project_groups[0].folders[0].root,project);
+ assert.equal(result.project_groups[0].enabled,true);
+ const extra=home+"/extra";mkdirSync(extra,{mode:0o700});
+ await api("project-group-toggle",{id,enabled:false});
+ const extended=await api("project-folder-add",{id,path:extra,mode:"read-only"});
+ assert.equal(extended.project_groups[0].enabled,false);
+ await api("project-folder-remove",{id,key:extended.project_groups[0].folders.find(f=>f.root===extra).key});
+ await api("project-group-toggle",{id,enabled:true});
  const promoted=await api("project-folder-add",{id,path:project,mode:"read-only"});assert.equal(promoted.common_folders[0].root,project);assert.deepEqual(promoted.project_groups[0].folders,[]);assert.equal(promoted.common_folders[0].mode,"read-write");
  const lowered=await api("project-common-mode",{key:promoted.common_folders[0].key,mode:"read-only"});assert.equal(lowered.common_folders[0].mode,"read-only");
  await api("project-folder-add",{id,path:project+"/../package/",mode:"read-only"},409);

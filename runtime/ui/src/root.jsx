@@ -1,10 +1,11 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, useMemo, memo } from "react";
 import { createRoot } from "react-dom/client";
-import { RelyraBrand, Button } from "../relyra-design-system.jsx";
+import { BrandBackdrop, RelyraBrand, Button } from "../relyra-design-system.jsx";
 import {
   Action,
   Confirmation,
   Card,
+  MotionList,
   Glyph,
   Runtime,
   useRuntime,
@@ -26,7 +27,8 @@ const sections = {
   updates: "Обновления",
 };
 function Rail({ tab, authorized }) {
-  const { load, act, catalog } = useRuntime();
+  const { load, act, catalog, releaseUpdate } = useRuntime();
+  const version=releaseUpdate?.state==="enrolled" && typeof releaseUpdate.current==="string" && /^\d+\.\d+\.\d+$/.test(releaseUpdate.current) ? releaseUpdate.current : null;
   const machines = catalog?.qemu.vms ?? [];
   const nav = useRef(null);
   useLayoutEffect(() => {
@@ -44,7 +46,7 @@ function Rail({ tab, authorized }) {
           <span aria-hidden="true">
             <RelyraBrand />
           </span>
-          <small>Runtime</small>
+          {version&&<small className="brand-version" title="Установленная версия">v{version}</small>}
         </div>
         <nav ref={nav} aria-label="Разделы Runtime">
           {Object.entries(sections).map(([id, label]) => (
@@ -104,19 +106,28 @@ function RequestList() {
     </>
   );
 }
-function Projects({ imported }) {
+function Projects({ imported, renderMain, revision }) {
   const session = useRuntime();
-  const [panels] = useState(() => session.projectPage(imported));
+  const panels = useMemo(() => session.projectPage(imported), [session, revision, imported]);
+  const grouped = session.globalProjects();
+  // Grouped project pages return the common-folder panel first.
+  const content = (
+    <>
+      {grouped && renderMain ? <>
+        <div className="projects-list-heading">{present(panels[1])}</div>
+        <div className="projects-list-scroll" role="region" aria-label="Список проектов" tabIndex={0}>
+          <MotionList className="projects-list" items={panels.slice(2)}/>
+        </div>
+      </> : present(panels)}
+    </>
+  );
+  if (!grouped || !renderMain) return content;
   return (
     <>
-      {present(panels)}
-      {session.globalProjects() && !session.catalog.project_groups.length && (
-        <Card className="empty">
-          <Glyph name="projects" />
-          <h3>Пока нет проектов</h3>
-          <p>Нажмите «+» рядом с заголовком «Проекты», чтобы добавить первый проект.</p>
-        </Card>
-      )}
+      {renderMain(content)}
+      <section className="shared-folders-panel" aria-label="Общие папки">
+        {present(panels[0])}
+      </section>
     </>
   );
 }
@@ -164,13 +175,14 @@ const pages = {
   updates: Updates,
 };
 class PageBoundary extends Component {
-  state = { failed: false };
+  state = { failed: false, resetKey: undefined };
+  static getDerivedStateFromProps(props,state) { return props.resetKey!==state.resetKey?{failed:false,resetKey:props.resetKey}:null; }
   static getDerivedStateFromError() {
     return { failed: true };
   }
   render() {
     if (this.state.failed)
-      return (
+      return this.props.fallback ?? (
         <Card>
           <p role="alert">Не удалось открыть раздел. Обновите каталог Runtime.</p>
         </Card>
@@ -178,11 +190,40 @@ class PageBoundary extends Component {
     return this.props.children;
   }
 }
+const Backdrop = memo(BrandBackdrop);
 function App() {
   const session = useRuntime();
   const { tab, revision, authorized, progress, status, bad, dialog, imported } = useSnapshot(session.ui);
   const title = useRef(null);
+  const workspace = useRef(null), exitLayer = useRef(null), priorCommon = useRef(null);
   const previous = useRef(tab);
+  const pendingFade=useRef(null), incomingFade=useRef([]), contentLayer=useRef(null);
+  const contentNodes=()=>[...workspace.current?.querySelectorAll?.(":scope > main > .page-heading, :scope > main > .page") || []];
+  useLayoutEffect(() => {
+    session.beforeNavigate = next => {
+      if(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)return;
+      const main=workspace.current?.querySelector?.(":scope > main");
+      if(!main?.getBoundingClientRect)return;
+      const origin=main.getBoundingClientRect();
+      const snapshots=contentNodes().map(node=>{
+        const rect=node.getBoundingClientRect(), clone=node.cloneNode(true);
+        const originals=[node,...node.querySelectorAll("*")], copies=[clone,...clone.querySelectorAll("*")];
+        const scrolls=originals.flatMap((source,i)=>source.scrollTop||source.scrollLeft?[{target:copies[i],top:source.scrollTop,left:source.scrollLeft}]:[]);
+        clone.inert=true;clone.setAttribute("aria-hidden","true");clone.removeAttribute("id");
+        clone.querySelectorAll("dialog,.motion-ghosts").forEach(n=>n.remove());
+        clone.querySelectorAll("[id],[data-motion-key]").forEach(n=>{n.removeAttribute("id");n.removeAttribute("data-motion-key");});
+        clone.querySelectorAll("input[type=password]").forEach(n=>{n.value="";n.removeAttribute("value");});
+        Object.assign(clone.style,{position:"absolute",left:(rect.left-origin.left-main.clientLeft)+"px",top:(rect.top-origin.top-main.clientTop)+"px",width:rect.width+"px",height:rect.height+"px",margin:0,overflow:"hidden",opacity:window.getComputedStyle(node).opacity,pointerEvents:"none"});
+        return {clone,scrolls};
+      });
+      if(snapshots.length)pendingFade.current={next,snapshots};
+    };
+    return ()=>{
+      session.beforeNavigate=null;
+      incomingFade.current.forEach(animation=>animation.cancel());
+      pendingFade.current=null;
+    };
+  },[session]);
   useLayoutEffect(() => {
     if (imported)
       document
@@ -191,6 +232,25 @@ function App() {
     else if (previous.current !== tab) {
       title.current?.focus?.({ preventScroll: true });
       window.scrollTo?.(0, 0);
+    }
+    if(previous.current!==tab&&pendingFade.current?.next===tab){
+      const {snapshots}=pendingFade.current;
+      pendingFade.current=null;
+      incomingFade.current.forEach(animation=>animation.cancel());
+      incomingFade.current=[];
+      const layer=contentLayer.current;
+      if(layer?.replaceChildren&&!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches){
+        const portrait=document.createElement("div");
+        portrait.className="content-crossfade-snapshot";
+        portrait.inert=true;portrait.setAttribute("aria-hidden","true");
+        snapshots.forEach(({clone})=>portrait.appendChild(clone));
+        layer.replaceChildren(portrait);
+        snapshots.forEach(({scrolls})=>scrolls.forEach(({target,top,left})=>{if(target){target.scrollTop=top;target.scrollLeft=left;}}));
+        const duration=240, easing="ease-in-out";
+        const outgoing=portrait.animate([{opacity:1},{opacity:0}],{duration,easing,fill:"forwards"});
+        outgoing.finished.then(()=>portrait.remove(),()=>portrait.remove());
+        incomingFade.current=contentNodes().filter(node=>typeof node.animate==="function").map(node=>node.animate([{opacity:0},{opacity:1}],{duration,easing}));
+      }
     }
     previous.current = tab;
   }, [tab, revision, imported]);
@@ -205,40 +265,72 @@ function App() {
         : tab === "host"
           ? "Host Shell и Toolchain"
           : sections[tab];
+  const hasCommonPanel = tab === "projects" && authorized && session.catalog && session.globalProjects();
+  useLayoutEffect(() => {
+    const layer=exitLayer.current, current=workspace.current?.querySelector?.(":scope > .shared-folders-panel");
+    const before=priorCommon.current;
+    priorCommon.current=current;
+    if(!layer?.replaceChildren)return;
+    layer.replaceChildren();
+    if(current||!before||!window.matchMedia?.("(min-width:1181px) and (prefers-reduced-motion:no-preference)")?.matches)return;
+    // Keep an inert visual copy only for the departing panel's layout transition.
+    // It never owns controls, focus, network actions, or a live modal.
+    const ghost=before.cloneNode(true);
+    ghost.inert=true;ghost.setAttribute("aria-hidden","true");ghost.removeAttribute("aria-label");
+    ghost.querySelectorAll("dialog,.motion-ghosts").forEach(n=>n.remove());
+    ghost.querySelectorAll("[id]").forEach(n=>n.removeAttribute("id"));
+    ghost.classList.add("workspace-exit-panel");layer.appendChild(ghost);
+    // The disappearing track clips the panel until the grid reaches zero.
+    const timer=setTimeout(()=>ghost.remove(),340);
+    return ()=>{clearTimeout(timer);ghost.remove();};
+  },[hasCommonPanel]);
+  // Refresh only an idle project view. Never discard drafts or approvals, or
+  // refresh a different section out from under an active owner workflow.
+  useEffect(() => {
+    if(!hasCommonPanel||imported||typeof document.addEventListener!=="function")return;
+    const idle=()=>document.visibilityState==="visible"&&!session.busy&&!session.pendingHostPlan&&
+      !session.ui.read().dialog&&!document.querySelector("main .project-inline:not([hidden]), .shared-folders-panel dialog[open]");
+    const refresh=()=>{if(idle())session.refreshProjects(idle);};
+    const timer=setInterval(refresh,15000);
+    window.addEventListener("focus",refresh);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
+  },[hasCommonPanel,session,imported]);
+  const renderMain = children => (
+    <main id="workspace" tabIndex={-1} aria-busy={!!progress}>
+      <header className="page-heading">
+        <h1 className="title" ref={title} tabIndex={-1}>{heading}</h1>
+
+      </header>
+      <div className="page stack" key={hasCommonPanel ? "projects" : revision}>{children}</div>
+      <div className="content-crossfade-layer" ref={contentLayer} aria-hidden="true"/>
+    </main>
+  );
   return (
     <>
+      <Backdrop />
       <button className="skip" type="button" onClick={() => title.current?.focus()}>
         К содержимому
       </button>
-      <div className="workspace">
+      <div ref={workspace} className={"workspace"+(hasCommonPanel?" has-common-panel":"")}>
+        <div className="workspace-shadows" aria-hidden="true"><i/><i/><i/></div>
+        <div className="workspace-exit-layer" ref={exitLayer} aria-hidden="true"/>
         <Rail tab={tab} authorized={authorized} />
-        <main id="workspace" tabIndex={-1} aria-busy={!!progress}>
-          <header>
-            <span>relyra Runtime / {sections[tab]}</span>
-            <Action run={() => session.load()} disabled={!authorized} variant="textbtn" className="refresh">
-              <Glyph name="refresh" />
-              Обновить
-            </Action>
-          </header>
-          <h1 className="title" ref={title} tabIndex={-1}>
-            {heading}
-          </h1>
-          <div className="page stack" key={revision}>
-            {!authorized ? (
-              <Card>
-                <p>Откройте полную ссылку, напечатанную в терминале при запуске Runtime.</p>
-              </Card>
-            ) : !session.catalog ? (
-              <p>
-                {progress ? "Загрузка каталога…" : "Каталог недоступен. Повторите запрос кнопкой «Обновить»."}
-              </p>
-            ) : (
-              <PageBoundary>
-                <Page imported={imported} />
-              </PageBoundary>
-            )}
-          </div>
-        </main>
+        {hasCommonPanel ? (
+          <PageBoundary resetKey={revision} fallback={renderMain(<Card><p role="alert">Не удалось открыть раздел.</p><Action run={() => session.load()}>Повторить</Action></Card>)}>
+            <Projects imported={imported} renderMain={renderMain} revision={revision}/>
+          </PageBoundary>
+        ) : renderMain(
+          !authorized ? (
+            <Card>
+              <p>Откройте полную ссылку, напечатанную в терминале при запуске Runtime.</p>
+            </Card>
+          ) : !session.catalog ? (
+            <Card><p>{progress ? "Загрузка каталога…" : "Каталог недоступен."}</p>{!progress&&<Action run={() => session.load()}>Повторить</Action>}</Card>
+          ) : (
+            <PageBoundary><Page imported={imported}/></PageBoundary>
+          )
+        )}
       </div>
       <div className="feedback" aria-live="polite">
         {progress && !dialog && (

@@ -7,7 +7,8 @@ import {
   useRef,
   useLayoutEffect,
 } from "react";
-import { Button, Icon } from "../relyra-design-system.jsx";
+import { createPortal } from "react-dom";
+import { Button, Icon, SegmentedControl } from "../relyra-design-system.jsx";
 
 export const Runtime = createContext(null);
 export const useRuntime = () => useContext(Runtime);
@@ -175,6 +176,18 @@ function BoundField({ binding }) {
   return <Field {...useSnapshot(binding.state)} />;
 }
 export const labelled = (label, model) => new Binding(BoundField, { label, model });
+class SegmentDraft extends Binding {
+  constructor(label, options, value) { super(BoundSegment,{label,options,value}); }
+  get value(){ return this.state.read().value; }
+  set value(value){
+    if(this.state.read().options.some(([id])=>id===value))this.state.update({value});
+  }
+}
+function BoundSegment({binding}) {
+  return <SegmentedControl {...useSnapshot(binding.state)} onChange={value=>binding.value=value}/>;
+}
+export const segmentedField=(label, options, value)=>new SegmentDraft(label,options,value);
+
 
 class Result extends Binding {
   get items() {
@@ -202,13 +215,33 @@ function Region({ binding }) {
   );
 }
 export const slot = (as, props, ...items) => new Result(Region, { as, ...props, items, revision: 0 });
+// A reusable native modal for editing drafts. The standard owner-confirmation
+// dialog can open above it; cancel dismisses the draft, never executes a request.
+function ModalRegion({ binding }) {
+  const { title, items, hidden, className, onDismiss } = useSnapshot(binding.state);
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const node=ref.current;
+    if(hidden || !node) return;
+    if(!node.open) node.showModal?.();
+    return () => { if(node.open) node.close?.(); };
+  },[hidden]);
+  return <dialog ref={ref} className={className} hidden={hidden} aria-label={title}
+    onCancel={e=>{e.preventDefault();onDismiss?.()}}>
+    <h2>{title}</h2>
+    {present(items)}
+  </dialog>;
+}
+export const modalSlot = (title, className, onDismiss) =>
+  new Result(ModalRegion,{title,className,onDismiss,hidden:true,items:[],revision:0});
+
 export const feedbackText = (value) => slot("p", { "aria-live": "polite" }, value);
 export function Action({ run, primary = false, direct = false, children, ...props }) {
   const { act } = useRuntime();
   return (
     <Button
       variant={primary ? "primary" : "secondary"}
-      onClick={() => (direct ? run() : act(run))}
+      onClick={(event) => (direct ? run() : act(run,event?.currentTarget))}
       {...props}
     >
       {children}
@@ -236,11 +269,11 @@ export function projectIcon(glyph, label, run, disabled = false, extra = "") {
 export function Actions({ children }) {
   return <div className="actions">{children}</div>;
 }
-export function Stack({ children }) {
-  return <div className="stack">{children}</div>;
+export function Stack({ children, ...props }) {
+  return <div className="stack" {...props}>{children}</div>;
 }
-export function Card({ children, className = "" }) {
-  return <section className={"card " + className}>{children}</section>;
+export function Card({ children, className = "", ...props }) {
+  return <section className={"card " + className} {...props}>{children}</section>;
 }
 export function Fold({ title, children, open = false, id }) {
   return (
@@ -252,6 +285,67 @@ export function Fold({ title, children, open = false, id }) {
       <div className="stack">{children}</div>
     </details>
   );
+}
+// Keyed layout animation. Observe local disclosures as well as React catalog
+// commits; animate only actual additions/removals/position changes, not redraws.
+export function MotionList({items,empty,resize=false,className=""}) {
+  const ref=useRef(null), frame=useRef(null), ghosts=useRef(null);
+  const previous=useRef(new Map()), initialized=useRef(false), active=useRef(new WeakMap());
+  function update(moves=true) {
+    const list=ref.current, layer=ghosts.current;
+    if(!list?.querySelectorAll||!layer)return;
+    const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const next=new Map();
+    const nodes=[...list.querySelectorAll(":scope > [data-motion-key]:not([hidden])")];
+    for(const node of nodes){
+      const key=node.dataset.motionKey, top=node.offsetTop, left=node.offsetLeft;
+      const before=previous.current.get(key), running=active.current.get(node);
+      if(!reduce&&moves&&node.animate){
+        if(before&&(before.top!==top||before.left!==left)){
+          // Continue from the current visual offset if a second edit arrives.
+          const transform=window.getComputedStyle?.(node)?.transform;
+          const m=transform&&transform!=="none"&&typeof DOMMatrixReadOnly==="function"?new DOMMatrixReadOnly(transform):null;
+          running?.cancel();
+          active.current.set(node,node.animate([{transform:`translate(${before.left-left+(m?.m41||0)}px,${before.top-top+(m?.m42||0)}px)`},{transform:"translate(0,0)"}],{duration:240,easing:"cubic-bezier(.2,.8,.2,1)"}));
+        }else if(!before&&initialized.current){
+          active.current.set(node,node.animate([{opacity:0,transform:"translateY(-5px)"},{opacity:1,transform:"translateY(0)"}],{duration:200,easing:"ease-out"}));
+        }
+      }
+      next.set(key,{top,left,width:node.offsetWidth,height:node.offsetHeight,copy:moves||!before?node.cloneNode(true):before.copy});
+    }
+    if(!reduce&&moves)for(const [key,before] of previous.current){
+      if(next.has(key)||!layer.appendChild)continue;
+      const ghost=before.copy;
+      ghost.inert=true;ghost.setAttribute("aria-hidden","true");ghost.removeAttribute("id");ghost.removeAttribute("data-motion-key");
+      ghost.querySelectorAll?.("[id],[data-motion-key]").forEach(n=>{n.removeAttribute("id");n.removeAttribute("data-motion-key");});
+      ghost.querySelectorAll?.(".motion-ghosts").forEach(n=>n.replaceChildren());
+      Object.assign(ghost.style,{position:"absolute",top:before.top+"px",left:before.left+"px",width:before.width+"px",height:before.height+"px",pointerEvents:"none"});
+      layer.appendChild(ghost);
+      if(ghost.animate){const animation=ghost.animate([{opacity:1,transform:"translateY(0)"},{opacity:0,transform:"translateY(-5px)"}],{duration:180,easing:"ease-out",fill:"forwards"});animation.finished.then(()=>ghost.remove(),()=>ghost.remove());}else ghost.remove();
+    }
+    previous.current=next;
+    initialized.current=true;
+    if(resize&&frame.current?.style){
+      const height=list.offsetHeight;
+      // A natural-sized child lets the frame animate height without changing
+      // the measurement, including when a draft replaces an empty state.
+      if(Number.isFinite(height)&&frame.current.style.height!==height+"px")frame.current.style.height=height+"px";
+    }
+  }
+  useLayoutEffect(()=>{update();});
+  useLayoutEffect(()=>{
+    const list=ref.current, layer=ghosts.current;
+    if(!list||!layer)return;
+    const mutations=typeof MutationObserver==="function"?new MutationObserver(records=>{
+      if(records.some(r=>!layer.contains(r.target)&&!r.target.closest?.(".motion-ghosts")))update();
+    }):null;
+    mutations?.observe(list,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","aria-expanded"]});
+    const observer=typeof ResizeObserver==="function"?new ResizeObserver(()=>update(false)):null;
+    observer?.observe(list);
+    return ()=>{mutations?.disconnect();observer?.disconnect();};
+  },[resize]);
+  const content=<div className={"motion-list "+className} ref={ref}>{items.length?present(items):empty}<div className="motion-ghosts" ref={ghosts} aria-hidden="true"/></div>;
+  return resize?<div className="motion-list-frame" ref={frame}>{content}</div>:content;
 }
 export function DataTable({ children, ...props }) {
   return (
@@ -271,7 +365,11 @@ const paths = {
   paseo: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 4a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
   updates: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   refresh: "M20 5v5h-5M4 19v-5h5M5 9a8 8 0 0 1 15 1M4 14a8 8 0 0 0 15 1",
+  open: "M13 3h8v8m0-8-10 10M10 5H5v14h14v-5",
+  git: "M12 2l10 10-10 10L2 12 12 2ZM8 6l8 8m-4-4v7m-1 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0m4-3a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
+  copy: "M8 8h12v12H8zM4 16V4h12",
   "×": "M6 6l12 12M6 18 18 6",
+  trash: "M3 6h18M9 6V3h6v3m4 0-1 14H6L5 6m5 4v6m4-6v6",
   "+": "M5 12h14M12 5v14",
   "⏻": "M12 2v10M7 5a9 9 0 1 0 10 0",
   "↑": "M12 20V4m-7 7 7-7 7 7",
@@ -296,31 +394,52 @@ export function Glyph({ name }) {
   );
 }
 
-export function Confirmation({ question, finish }) {
-  const ref = useRef(null);
+export function Confirmation({ question, finish, anchor }) {
+  const ref = useRef(null), cancel = useRef(null);
+  const parent=anchor?.closest?.("dialog[open]") || document.body;
   useLayoutEffect(() => {
-    const dialog = ref.current;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      aria-labelledby="confirm-title"
-      aria-describedby="confirm-detail"
-      onCancel={(e) => {
-        e.preventDefault();
-        finish(false);
-      }}
-    >
-      <h2 id="confirm-title">Подтвердите действие</h2>
+    const pop=ref.current;
+    if(typeof pop?.showPopover==="function")pop.showPopover();
+    const position=()=>{
+      const viewport=document.documentElement;
+      const r=anchor?.isConnected?anchor.getBoundingClientRect():null;
+      const size=pop.getBoundingClientRect(), gap=10;
+      let left=r?r.right-size.width:(viewport.clientWidth-size.width)/2;
+      let top=r?(r.bottom+gap+size.height<=viewport.clientHeight-12?r.bottom+gap:r.top-gap-size.height):(viewport.clientHeight-size.height)/2;
+      left=Math.max(12,Math.min(left,viewport.clientWidth-size.width-12));
+      top=Math.max(12,Math.min(top,viewport.clientHeight-size.height-12));
+      pop.style.left=left+"px";pop.style.top=top+"px";
+    };
+    position();cancel.current?.focus({preventScroll:true});
+    function outside(e){if(!pop.contains(e.target)){e.preventDefault();e.stopPropagation();finish(false)}}
+    function keyboard(e){
+      if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();finish(false)}
+      if(e.key==="Tab"){
+        const buttons=[...pop.querySelectorAll("button:not(:disabled)")];
+        if(e.shiftKey&&document.activeElement===buttons[0]){e.preventDefault();buttons.at(-1)?.focus()}
+        else if(!e.shiftKey&&document.activeElement===buttons.at(-1)){e.preventDefault();buttons[0]?.focus()}
+      }
+    }
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("keydown",keyboard,true);
+    window.addEventListener("resize",position);
+    window.addEventListener("scroll",position,true);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside,true);
+      document.removeEventListener("keydown",keyboard,true);
+      window.removeEventListener("resize",position);
+      window.removeEventListener("scroll",position,true);
+      if(pop.matches?.(":popover-open"))pop.hidePopover?.();
+      if(anchor?.isConnected&&!anchor.disabled)anchor.focus?.({preventScroll:true});
+    };
+  },[anchor,finish]);
+  return createPortal(
+    <div ref={ref} className="popconfirm" popover="manual" role="dialog" aria-label="Подтвердите действие" aria-describedby="confirm-detail">
       <p id="confirm-detail">{question}</p>
       <Actions>
-        <Button variant="secondary" autoFocus onClick={() => finish(false)}>
-          Отмена
-        </Button>
-        <Button onClick={() => finish(true)}>Подтвердить</Button>
+        <Button variant="secondary" ref={cancel} onClick={()=>finish(false)}>Отмена</Button>
+        <Button onClick={()=>finish(true)}>Подтвердить</Button>
       </Actions>
-    </dialog>
+    </div>,parent
   );
 }

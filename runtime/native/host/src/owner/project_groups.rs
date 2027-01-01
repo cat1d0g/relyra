@@ -30,6 +30,25 @@ struct Group {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     working: Option<WorkingDir>,
 }
+impl Group {
+    fn empty(&self) -> bool {
+        self.folders.is_empty() && self.working.is_none()
+    }
+    fn add_folder(&mut self, folder: Folder) {
+        let first = self.empty();
+        self.folders.push(folder);
+        if first {
+            self.enabled = true;
+        }
+    }
+    fn set_working(&mut self, working: WorkingDir) {
+        let first = self.empty();
+        self.working = Some(working);
+        if first {
+            self.enabled = true;
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkingDir {
@@ -689,6 +708,33 @@ impl LocalOwner {
             Some(g) => g,
             None => self.derive_groups()?,
         };
+        // A user click may open only an already registered, pinned host
+        // directory. No caller-supplied path, executable, arguments or shell.
+        if op == "project-folder-open" {
+            if !cfg!(target_os = "macos") || !shape(&["operation", "name", "key"]) {
+                return Err(Error::Invalid);
+            }
+            let key = get("key")?;
+            if !g.all_folders().any(|folder| folder.key == key) {
+                return Err(Error::Invalid);
+            }
+            let registered = self.runtime.index.projects.iter()
+                .find(|project| project.key == key).ok_or(Error::Invalid)?;
+            let path = self.selected_folder(&registered.root)?;
+            if path != Path::new(&registered.root) || !path.is_dir() {
+                return Err(Error::Invalid);
+            }
+            self.runtime.verify_pinned_projects()?;
+            let status = std::process::Command::new("/usr/bin/open")
+                .arg("-a").arg("Finder").arg(&path)
+                .env_clear().env("PATH", "/usr/bin:/bin")
+                .env("HOME", &self.runtime.home)
+                .status()?;
+            if !status.success() {
+                return Err(Error::Project("Не удалось открыть папку на компьютере"));
+            }
+            return Ok(json!({"state":"opened"}));
+        }
         if op == "project-folder-inspect" && shape(&["operation", "name", "path"]) {
             let path = self.selected_folder(get("path")?)?;
             let root = git_root(&path)?;
@@ -770,7 +816,7 @@ impl LocalOwner {
             "project-working-dir" if shape(&["operation", "name", "id", "path"]) => {
                 let path = self.selected_folder(get("path")?)?;
                 let alias = g.alias(&self.runtime.index, &path, false)?;
-                g.group(get("id")?)?.working = Some(alias);
+                g.group(get("id")?)?.set_working(alias);
             }
             "project-folder-as-working" if shape(&["operation", "name", "id", "key"]) => {
                 let key = get("key")?;
@@ -890,7 +936,7 @@ impl LocalOwner {
                     g.promote_common(folder);
                 } else {
                     let id = id.ok_or(Error::Invalid)?;
-                    g.group(id)?.folders.push(folder);
+                    g.group(id)?.add_folder(folder);
                     if let Some(path) = work {
                         let alias = g.alias(&self.runtime.index, &path, false)?;
                         g.group(id)?.working = Some(alias);
@@ -1063,6 +1109,24 @@ mod tests {
         let mut g = fixture();
         g.groups[0].folders[0].mode = "wildcard".into();
         assert!(g.validate().is_err());
+    }
+    #[test]
+    fn first_folder_enables_project_but_later_additions_preserve_explicit_disable() {
+        let mut g = fixture();
+        let p = &mut g.groups[0];
+        p.folders.clear();
+        p.enabled = false;
+        p.add_folder(Folder { key: "b".repeat(16), mode: "read-only".into() });
+        assert!(p.enabled);
+        p.enabled = false;
+        p.add_folder(Folder { key: "c".repeat(16), mode: "read-write".into() });
+        assert!(!p.enabled);
+        p.set_working(WorkingDir { key: "b".repeat(16), relative: "child".into() });
+        assert!(!p.enabled);
+        p.folders.clear();
+        p.working = None;
+        p.set_working(WorkingDir { key: "b".repeat(16), relative: "child".into() });
+        assert!(p.enabled);
     }
     #[test]
     fn duplicate_promotion_is_independent_and_unique() {

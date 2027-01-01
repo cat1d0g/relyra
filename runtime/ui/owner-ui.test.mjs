@@ -40,7 +40,8 @@ test("owner panel traverses projects, stopped VM, registry and Paseo without lea
     return Response.json(all);};
   try{
     await mountFixture();
-    assert.match(root.words,/\brelyra Runtime \//);
+    assert(!root.words.includes("relyra Runtime /"));
+    assert([...root.all()].some(n=>n.tag==="h1"&&n.words==="Проекты"));
     assert([...root.all()].some(n=>n.children.includes("relyra")));
     const find=label=>[...root.all()].find(n=>n.tag==="button"&&n.words===label);
     const click=async label=>{const b=find(label);assert(b,label);assert(!b.disabled);await b.handlers.click();};
@@ -98,13 +99,13 @@ test("local SSH is disabled by default, changes require a stopped VM ticket, and
     checkbox().checked=true;await click("Создать");assert.equal(calls.at(-2).ssh,true);assert.equal(calls.at(-2).network,"offline");
     assert(find("Проверить локальное SSH").disabled);assert(!root.words.includes("ubuntu@127.0.0.1"));
     assert(!find("Отключить локальный SSH"));
-    const ticket="f".repeat(32);vm.ssh_change={ticket,enabled:true};await click("Обновить");
+    const ticket="f".repeat(32);vm.ssh_change={ticket,enabled:true};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);
     const count=calls.length;window.confirm=()=>false;await click("Отключить локальный SSH");assert.equal(calls.length,count);
     window.confirm=()=>true;await click("Отключить локальный SSH");
     assert.deepEqual(calls.at(-2),{name,operation:"qemu-local-ssh",ticket,enabled:false});
-    vm.ssh_change.enabled=false;vm.local_ssh=null;await click("Обновить");await click("Включить локальный SSH");
+    vm.ssh_change.enabled=false;vm.local_ssh=null;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);await click("Включить локальный SSH");
     assert.deepEqual(calls.at(-2),{name,operation:"qemu-local-ssh",ticket,enabled:true});
-    vm.state="Running";vm.local_ssh={state:"pending"};await click("Обновить");assert(!root.words.includes("ubuntu@127.0.0.1"));
+    vm.state="Running";vm.local_ssh={state:"pending"};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(!root.words.includes("ubuntu@127.0.0.1"));
     assert(!find("Включить локальный SSH"));assert(find("Сохранить ресурсы").disabled);await click("Проверить локальное SSH");
     assert.deepEqual(calls.at(-1),{operation:"qemu-ssh-info",name,verify:true});
     assert(root.words.includes("ubuntu@127.0.0.1:2222"));assert(root.words.includes("ssh -F '"+ready.config_path+"' "+name));
@@ -115,7 +116,7 @@ test("local SSH is disabled by default, changes require a stopped VM ticket, and
 
     verification={local_ssh:{state:"pending"}};await click("Проверить локальное SSH");
     assert(!root.words.includes("ubuntu@127.0.0.1"));assert(!root.words.includes(ready.config_path));
-    all.qemu.capabilities.local_ssh=false;await click("Обновить");assert(checkbox().disabled);
+    all.qemu.capabilities.local_ssh=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(checkbox().disabled);
     assert(find("Проверить локальное SSH").disabled);
   }finally{for(const k of ["document","window","confirm","location","history","fetch"])delete globalThis[k];}
 });
@@ -734,7 +735,7 @@ test("local Host Shell inbox is explicit, project-scoped and copies only a fresh
   // usual explicit Prepare/Confirm path runs it and never grants rights.
   await click("Подготовить команду");allow=false;await click("Подтвердить один запуск");assert.equal(host().filter(v=>v.operation==="host-command-run").length,0);
   allow=true;await click("Подтвердить один запуск");assert.equal(host().filter(v=>v.operation==="host-command-run").length,1);assert.equal(host().filter(v=>v.operation.startsWith("toolchain-")).length,0);
-  all.qemu.capabilities.host_shell_proposal_inbox=false;await click("Обновить");assert(!buttons("Связать локальный источник").length);assert(!buttons("Обновить локальные запросы").length);
+  all.qemu.capabilities.host_shell_proposal_inbox=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(!buttons("Связать локальный источник").length);assert(!buttons("Обновить локальные запросы").length);
  }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k];}
 });
 
@@ -817,7 +818,7 @@ test("owner VM draft UI only admits explicit generation-scoped proposal operatio
   await mountFixture();
   await click("Виртуальные машины");
   assert(!buttons("Запустить VM с каналом запросов").length);assert(!buttons("Обновить запросы VM").length);
-  all.qemu.capabilities.vm_shell_proposals=true;await click("Обновить");
+  all.qemu.capabilities.vm_shell_proposals=true;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);
   const select=field("Подключённый общий проект");assert(select);assert(!select.children.some(c=>c.value===other));
   select.value=key;await click("Запустить VM с каналом запросов");assert.equal(mutations().length,0);
   assert(confirmations.at(-1).includes(project.root));assert(confirmations.at(-1).includes(name));
@@ -847,7 +848,7 @@ test("owner VM draft UI only admits explicit generation-scoped proposal operatio
   assert.deepEqual(calls.at(-1),{operation:"host-command-prepare",name:"",project:key,spec:second.spec});
   // No nav, refresh, reprepare, or stale VM import may silently discard a plan.
   const beforeBlocked=calls.length;
-  await click("Виртуальные машины");await click("Обновить");await click("Подготовить команду",0);await staleButton.handlers.click();
+  await click("Виртуальные машины");await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);await click("Подготовить команду",0);await staleButton.handlers.click();
   assert.equal(calls.length,beforeBlocked);assert(buttons("Подтвердить один запуск").length);assert(root.words.includes("отмените или завершите"));
   failCancel=true;await click("Отменить");assert(buttons("Подтвердить один запуск").length);assert(root.words.includes("Отмена не подтверждена"));
   failCancel=false;await click("Отменить");assert(!buttons("Подтвердить один запуск").length);
@@ -882,7 +883,7 @@ test("owner VM draft UI only admits explicit generation-scoped proposal operatio
   await click("Подготовить команду",1);await click("Подтвердить один запуск");
   assert.equal(buttons("Подготовить результат для передачи агенту").length,0);
   // A refresh discards the copied form only, not a plan; no hidden import state.
-  await click("Обновить");assert.deepEqual(fields("Программа или путь").map(e=>e.value),["/bin/cat","/bin/cat"]);
+  await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert.deepEqual(fields("Программа или путь").map(e=>e.value),["/bin/cat","/bin/cat"]);
   await staleButton.handlers.click();assert(root.words.includes("Карточка VM устарела"));
   await click("Виртуальные машины");await click("Обновить запросы VM");
   allow=false;await click("Убрать запрос VM",0);assert.equal(mutations().length,1);
@@ -1228,7 +1229,7 @@ test("common folders top block permits direct add, access change and confirmed r
  try{
   await mountFixture();const nodes=()=>[...root.all()];const byTitle=t=>nodes().find(n=>n.title===t);const click=l=>nodes().find(n=>n.tag==="button"&&n.words===l).handlers.click();
   const form=()=>nodes().find(n=>n.className==="project-inline common-folder-editor");assert(form().hidden);assert(root.words.indexOf("Общие папки")<root.words.indexOf("/home/demo/shared"));
-  await byTitle("Добавить общую папку").handlers.click();assert(!form().hidden);nodes().find(n=>n.placeholder==="/путь/к/папке").value="/home/demo/downloads/";
+  await byTitle("Добавить общую папку").handlers.click();assert(!form().hidden);const read=()=>[...form().all()].find(n=>n.type==="radio"&&n.value==="read-only");const write=()=>[...form().all()].find(n=>n.type==="radio"&&n.value==="read-write");assert(read().checked);await write().handlers.change();assert(write().checked);assert(!calls.some(x=>x.operation==="project-common-add"));await read().handlers.change();assert(read().checked);const commonSubmit=()=>[...form().all()].find(n=>n.tag==="button"&&n.words==="Добавить общую папку");assert(commonSubmit().disabled);const commonInput=nodes().find(n=>n.placeholder==="/путь/к/папке");commonInput.value="/home/demo/downloads/";await commonInput.handlers.change();assert(!commonSubmit().disabled);
   await click("Добавить общую папку");assert(!calls.some(x=>x.operation==="project-common-add"));allow=true;await click("Добавить общую папку");assert.deepEqual(calls.find(x=>x.operation==="project-common-add"),{operation:"project-common-add",name:"",path:"/home/demo/downloads",mode:"read-only"});assert(form().hidden);
   allow=false;await byTitle("Убрать общую папку").handlers.click();assert(!calls.some(x=>x.operation==="project-common-remove"));allow=true;await byTitle("Убрать общую папку").handlers.click();assert(calls.some(x=>x.operation==="project-common-remove"&&x.key===key));
  }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k];}
@@ -1245,7 +1246,7 @@ test("hot common controls require explicit owner readiness; only standalone addi
    all.live_common_folders={ready:true,reason:"ready"};await click("Виртуальные машины");await click("Проекты");
    assert(!byTitle("Добавить общую папку").disabled);const remove=nodes().filter(n=>n.title==="Убрать общую папку");assert(!remove[0].disabled);assert(remove[1].disabled);assert(byTitle("Добавить папку в Alpha").disabled);assert(byTitle("Отключить проект для всех VM").disabled);
    assert(nodes().filter(n=>n.tag==="select"&&n.value==="read-only").some(n=>n.disabled));
-   await byTitle("Добавить общую папку").handlers.click();const path=nodes().find(n=>n.placeholder==="/путь/к/папке");path.value="/home/demo/new";
+   await byTitle("Добавить общую папку").handlers.click();const common=nodes().find(n=>n.className==="project-inline common-folder-editor");const path=[...common.all()].find(n=>n.placeholder==="/путь/к/папке");path.value="/home/demo/new";
    const add=()=>nodes().find(n=>n.tag==="button"&&n.words==="Добавить общую папку");registered=true;await path.handlers.change();assert(add().disabled);registered=false;await path.handlers.change();assert(!add().disabled);await add().handlers.click();assert(calls.some(r=>r.operation==="project-common-add"&&r.path===path.value));
    await byTitle("Убрать общую папку").handlers.click();assert(calls.some(r=>r.operation==="project-common-remove"&&r.key===key));
  }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k];}
@@ -1257,14 +1258,15 @@ test("folder preflight presents explicit Git root choices and logical alias with
  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{const req=JSON.parse(r.body);calls.push(req);return Response.json(req.operation==='project-folder-inspect'?selected:all);}});
  try{
   await mountFixture();const nodes=()=>[...root.all()];const byTitle=t=>nodes().find(n=>n.title===t);const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-  await byTitle('Добавить папку в Alpha').handlers.click();nodes().filter(n=>n.placeholder==='/путь/к/папке').at(-1).value=selected.path;await click('Добавить');assert(!calls.some(x=>x.operation==='project-folder-add'));assert(root.words.includes('Корень Git: /home/demo/repo'));
+  assert(root.words.includes('Первая папка станет основной папкой проекта.'));assert(!root.words.includes('Нет Git-репозитория'));assert(!root.words.includes('Git недоступен'));
+  await byTitle('Добавить папку в Alpha').handlers.click();assert(!root.words.includes('Первая папка станет основной папкой проекта.'));const projectForm=()=>nodes().find(n=>n.className==='project-inline'&&n.words.includes('Папка на компьютере'));const projectPath=()=>[...projectForm().all()].find(n=>n.placeholder==='/путь/к/папке');projectPath().value=selected.path;await click('Добавить');assert(!calls.some(x=>x.operation==='project-folder-add'));assert(root.words.includes('Корень Git: /home/demo/repo'));
   await click('Весь репозиторий');assert.deepEqual(calls.find(x=>x.operation==='project-folder-add'),{operation:'project-folder-add',name:'',id,path:'/home/demo/repo',working_path:'/home/demo/repo/sub',mode:'read-only'});
   selected={path:'/home/demo/common/sub',git_root:null,overlap:{kind:'parent',root:'/home/demo/common',key:'a'.repeat(16),mode:'read-write'}};
   assert(!byTitle('Выбрать рабочий каталог Alpha'));await byTitle('Добавить папку в Alpha').handlers.click();
-  const path=nodes().filter(n=>n.placeholder==='/путь/к/папке').at(-1);path.value=selected.path;await path.handlers.change();
+  const path=projectPath();path.value=selected.path;await path.handlers.change();
   assert(root.words.includes('Подпапка уже подключённого каталога: /home/demo/common'));assert(root.words.includes('Наследуется: Чтение и запись'));
   const form=nodes().find(n=>n.className==='project-inline'&&n.words.includes('Папка на компьютере'));
-  assert([...form.all()].find(n=>n.tag==='label'&&n.words.startsWith('Доступ')).hidden);
+  assert([...form.all()].find(n=>n.tag==='fieldset'&&n.words.startsWith('Доступ')).hidden);
   assert(nodes().find(n=>n.tag==='button'&&n.words==='Добавить').disabled);
   assert(!calls.some(x=>x.operation==='project-working-dir'));await click('Сделать основной папкой');assert.deepEqual(calls.find(x=>x.operation==='project-working-dir'),{operation:'project-working-dir',name:'',id,path:selected.path});
   await click('Host Shell');assert(root.words.includes('Host Shell и Toolchain'));
@@ -1276,7 +1278,7 @@ test("legacy overlapping folder shows inherited mode and no independent access s
  const all={projects:[],project_groups_active:true,project_groups_overlap:true,project_groups:[{id,name:'Alpha',enabled:true,folders:[{key:'a'.repeat(16),mode:'read-only',main:false,root:'/home/demo/common/sub',available:true,overlapping_parent:'/home/demo/common',overlapping_parent_mode:'read-write'}]}],common_folders:[],qemu:{capabilities:{project_groups:true},vms:[],errors:[]}};
  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{calls.push(JSON.parse(r.body));return Response.json(all);}});
  try {
-  await mountFixture();const row=[...root.all()].find(n=>n.className==='project-folder-row');
+  await mountFixture();const row=[...root.all()].find(n=>n.className==='project-folder-row project-mounted-row');
   assert(row.words.includes('Подпапка: /home/demo/common'));assert(row.words.includes('Наследуется: Чтение и запись'));
   assert(![...row.all()].some(n=>n.tag==='select'||n.title==='Сделать основной'));assert([...row.all()].some(n=>n.title==='Сделать основной папкой без отдельного маунта'));
  } finally {for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
@@ -1460,7 +1462,7 @@ test("owner update tab exposes status and explicit opt-in only",async()=>{
     const find=label=>[...root.all()].find(n=>n.tag==="button"&&n.words===label);
     const click=async label=>{const b=find(label);assert(b,label);await b.handlers.click();};
     await click("Обновления");assert(root.words.includes("Ключ релизов ещё не настроен"));assert(!find("Включить автообновление"));
-    unenrolled=false;await click("Обновить");assert(root.words.includes("Установленная версия: 1.0.0"));
+    unenrolled=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(root.words.includes("Установленная версия: 1.0.0"));
     await click("Включить автообновление");assert(!calls.some(v=>v.operation==="release-auto-configure"));
     allow=true;await click("Включить автообновление");
     assert.deepEqual(calls.find(v=>v.operation==="release-auto-configure"),{name:"",operation:"release-auto-configure",enabled:true});
@@ -1682,7 +1684,7 @@ test("first-run VM setup and optional Paseo settings are separate; defaults pref
     const nodes=()=>[...root.all()],find=t=>nodes().find(n=>n.tag==='button'&&n.words===t);
     const click=async t=>{const b=find(t);assert(b,t);assert(!b.disabled,t);await b.handlers.click();};
     const fieldValue=name=>nodes().find(n=>n.tag==='label'&&n.words.startsWith(name)&&n.children.some(c=>c instanceof Element&&(c.tag==='input'||c.tag==='select'))).children.find(c=>c instanceof Element&&(c.tag==='input'||c.tag==='select'));
-    assert.deepEqual(calls.map(c=>c.operation),['catalog','onboarding-status']);
+    assert.deepEqual(calls.map(c=>c.operation),['catalog','release-update-status','onboarding-status']);
     assert(root.words.includes('Подготовка виртуальных машин'));assert(!find('Подготовить кеш Paseo'));
     assert(find('Продолжить к настройкам Paseo').disabled);assert(find('Продолжить без Paseo').disabled);
     fieldValue('Процессоры').value='4';fieldValue('Оперативная память').value='2048';fieldValue('Диск, ГиБ').value='20';fieldValue('Региональные форматы').value='berlin';fieldValue('Язык системы').value='london';fieldValue('Часовой пояс').value='moscow';
@@ -1773,10 +1775,10 @@ test("folder permission changes keep the confirmed mode until the owner accepts"
    access().value="read-write";await access().handlers.change();
    assert.match(questions[0],/\/example\/shared\nЧтение и запись/);
    assert.equal(access().value,"read-only");
-   assert.deepEqual(calls.map(x=>x.operation),["catalog"]);
+   assert.deepEqual(calls.map(x=>x.operation),["catalog","release-update-status"]);
    allow=true;
    access().value="read-write";await access().handlers.change();
-   assert.deepEqual(calls.slice(1),[{name:"",operation:"project-common-mode",key,mode:"read-write"},{name:"",operation:"catalog"}]);
+   assert.deepEqual(calls.slice(2),[{name:"",operation:"project-common-mode",key,mode:"read-write"},{name:"",operation:"catalog"}]);
    assert.equal(access().value,"read-write");
  }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k]}
 });

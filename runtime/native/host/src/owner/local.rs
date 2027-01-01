@@ -36,7 +36,8 @@ fn capabilities() -> Value {
     };
     json!({
         "onboarding": true, "vm_defaults": true, "paseo_host_selection": true, "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
-        "folder_picker": picker.is_file(), "project_preview": true,
+        "folder_picker": picker.is_file(), "project_preview": true, "project_first_folder_enable": true,
+        "project_folder_open": cfg!(target_os="macos") && Path::new("/usr/bin/open").is_file(),
         "console_read": true, "console_input": true, "project_mounts": true, "skills": true, "stopped_worktrees": true,
         "approved_proxy": true, "persistent_vm_preferences": true, "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "network": false, "agent_tools": false, "dispatch_queue": true,
         "local_ssh": Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),

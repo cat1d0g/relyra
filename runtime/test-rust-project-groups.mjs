@@ -41,8 +41,9 @@ try{
  let created=await api('project-group-create',{title:'Alpha'});const id=created.project_groups[0].id;
  assert.equal(created.project_groups[0].enabled,false);assert.deepEqual(created.project_groups[0].folders,[]);
  await api('project-group-toggle',{id,enabled:true},409);
- await api('project-folder-add',{id,path:paths[0]+'/',mode:'read-only'});
- await api('project-folder-add',{id,path:paths[1],mode:'read-write'});
+ await api('project-folder-add',{id,path:paths[0]+'/',mode:'read-only'});assert.equal((await group(id)).enabled,true);
+ await api('project-group-toggle',{id,enabled:false});
+ await api('project-folder-add',{id,path:paths[1],mode:'read-write'});assert.equal((await group(id)).enabled,false);
  let p=await group(id);assert.equal(p.folders[0].main,true);assert.equal(p.folders[1].main,false);const [one,two]=p.folders.map(f=>f.key);
  await api('project-group-toggle',{id,enabled:true});
  for(const name of [first,second])await api('qemu-create',{name,network:'offline',disk_gib:6});

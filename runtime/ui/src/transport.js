@@ -1,5 +1,6 @@
 const operations = new Set([
   "project-folder-inspect",
+  "project-folder-open",
   "project-working-dir",
   "project-working-clear",
   "project-folder-as-working",

@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { resolve } from "node:path";
+import { catalog, replies, setup } from "./preview-fixture.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const token = "a".repeat(64),
   owner = "b".repeat(64);
@@ -48,80 +49,6 @@ const server = http.createServer(async (req, res) => {
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const origin = "http://127.0.0.1:" + server.address().port;
-const key = "c".repeat(16);
-const catalog = {
-  projects: [{ key, root: "/work/atlas", shared: true, sessions: {} }],
-  project_groups_active: true,
-  common_folders: [{ key: "f".repeat(16), root: "/work/shared", mode: "read-only", available: true }],
-  project_groups: [
-    {
-      name: "Atlas",
-      id: "e".repeat(32),
-      enabled: true,
-      folders: [{ key, mode: "read-write", root: "/work/atlas", available: true, main: true }],
-      git_state: { git: true, repository_writable: true },
-    },
-  ],
-  qemu: {
-    available: true,
-    image_ready: false,
-    errors: [],
-    capabilities: {
-      vm_defaults: true,
-      onboarding: true,
-      project_groups: true,
-      local_ssh: true,
-      persistent_vm_preferences: true,
-      vm_environment: true,
-      lyra_filter: true,
-      host_command: true,
-      image_prepare: true,
-      paseo_host_selection: true,
-      paseo_package_stage: true,
-      paseo_connection: true,
-    },
-    regions: {
-      utc: { locale: "C", city: "UTC", zone: "Etc/UTC" },
-      local: { locale: "de_DE", country: "Germany", city: "Berlin", zone: "Europe/Berlin" },
-    },
-    vms: [
-      {
-        name: "lyra-qemu-atlas",
-        state: "Running",
-        console: true,
-        network: "offline",
-        cpus: 4,
-        memory_mib: 4096,
-        disk_gib: 24,
-        mounts: [],
-        preferences: {},
-        local_ssh: null,
-      },
-    ],
-  },
-};
-const setup = { qemu: true, image_tool: true, ssh: true, curl: true, ubuntu: "missing", paseo: "missing" };
-const replies = {
-  catalog: catalog,
-  "onboarding-status": setup,
-  "paseo-host-status": {
-    platform: "macos",
-    selection_supported: true,
-    selected: null,
-    candidates: [],
-    connection: "not-checked",
-  },
-  "release-update-status": { state: "enrolled", automatic: false, current: "1.2.0", highest: "1.2.0" },
-  "qemu-console-open": { terminal: "1".repeat(32) },
-  "qemu-console-output": { output: "T0s=", cursor: 2, exit: null },
-  "qemu-console-input": {},
-  "qemu-base-prepare": { image_ready: true, verified: false },
-  "qemu-resource-save": {},
-  "project-group-rename": {},
-  "release-auto-configure": {},
-  "host-command-prepare": { ticket: "demo", review: { program: "/bin/cat", args: ["input0"], inputs: [] } },
-  "host-command-cancel": { status: "cancelled" },
-};
 let browser;
 try {
   browser = await chromium.launch({
@@ -169,6 +96,7 @@ try {
       return route.abort();
     }
     requests.push(data);
+    if (data.operation === "project-common-remove") catalog.common_folders=catalog.common_folders.filter(f=>f.key!==data.key);
     if (data.operation === "qemu-base-prepare") await new Promise((resolve) => setTimeout(resolve, 450));
     return route.fulfill({ json: replies[data.operation] });
   });
@@ -199,14 +127,14 @@ try {
     assert.deepEqual(overflow, [], name + " overflows " + JSON.stringify(overflow));
     if(await page.locator(".workspace").count()) {
       const layout=await page.locator(".workspace").evaluate(n=>{
-        const r=n.getBoundingClientRect(), style=getComputedStyle(n);
-        return {x:r.x,width:r.width,viewport:document.documentElement.clientWidth,shadow:style.boxShadow,radius:style.borderRadius,backdrops:document.querySelectorAll(".brand-backdrop").length};
+        const r=n.getBoundingClientRect(), left=n.querySelector("aside"), right=n.querySelector("main");
+        return {x:r.x,width:r.width,viewport:document.documentElement.clientWidth,shadow:getComputedStyle(n).boxShadow,leftRadius:getComputedStyle(left).borderRadius,rightRadius:getComputedStyle(right).borderRadius,backdrops:document.querySelectorAll(".brand-backdrop").length};
       });
-      assert.equal(layout.x,0,name+" workspace x");
-      assert(Math.abs(layout.width-layout.viewport)<2,name+" workspace width");
+      assert(layout.x>=0 && layout.width<=1601 && layout.width<=layout.viewport,name+" workspace width");
       assert.equal(layout.shadow,"none");
-      assert.equal(layout.radius,"0px");
-      assert.equal(layout.backdrops,0);
+      assert.notEqual(layout.leftRadius,"0px");
+      assert.notEqual(layout.rightRadius,"0px");
+      assert.equal(layout.backdrops,1);
     } else {
       const pattern=page.locator(".brand-pattern-surface");
       if(await pattern.count()) assert.match(await pattern.evaluate(n=>getComputedStyle(n).filter), /blur\(1.5px\)/);
@@ -230,8 +158,101 @@ try {
   assert.equal(requests.length, 0);
   await page.goto(origin + "/index.html#owner=" + owner);
   await page.getByText("Atlas", { exact: true }).waitFor();
+  assert.equal(await page.locator(".brand-version").textContent(),"v1.2.0");
   assert.equal(new URL(page.url()).hash, "");
   await snap("projects");
+  // The folder draft remains open while its anchored confirmation is dismissed.
+  catalog.qemu.vms[0].state="Stopped";
+  replies["project-folder-inspect"]={path:"/work/new-common",git_root:null,overlap:null,registered:false};
+  await nav("Проекты");
+  await page.getByTitle("Добавить общую папку",{exact:true}).click();
+  const draft=page.getByRole("dialog",{name:"Добавить общую папку",exact:true});
+  await draft.waitFor();
+  const submit=draft.getByRole("button",{name:"Добавить общую папку",exact:true});
+  assert(await submit.isDisabled(),"empty path must disable submission");
+  await draft.getByLabel("Папка на компьютере").fill("/work/new-common");
+  await draft.getByRole("radio",{name:"Чтение и запись",exact:true}).check();
+  await submit.click();
+  const popup=page.getByRole("dialog",{name:"Подтвердите действие",exact:true});
+  await popup.waitFor();
+  assert.equal(await popup.evaluate(n=>n.className),"popconfirm");
+  assert(await draft.isVisible());
+  await page.keyboard.press("Escape");
+  await popup.waitFor({state:"detached"});
+  assert(await draft.isVisible());
+  assert(!requests.some(r=>r.operation==="project-common-add"));
+  await draft.getByRole("button",{name:"Отмена",exact:true}).click();
+  await draft.waitFor({state:"hidden"});
+  // Check real overflow detection and keyed list motion with disposable data.
+  const originalCommon=catalog.common_folders.slice();
+  const longKey="2".repeat(16);
+  catalog.common_folders=[{key:longKey,mode:"read-only",root:"/work/"+"long-directory/".repeat(12)+"sample",target:"/home/ubuntu/common/sample",available:true},...originalCommon];
+  replies["project-common-remove"]={};
+  await nav("Проекты");
+  const longRow=page.locator('.motion-list > [data-motion-key="'+longKey+'"]');
+  await longRow.getByRole("button",{name:"sample"}).waitFor();
+  const disclosure=longRow.locator("button.folder-path-hitarea");
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute("aria-expanded"),"true");
+  await longRow.getByTitle("Свернуть пути").click();
+  const shortRow=page.locator('.motion-list > [data-motion-key="'+originalCommon[0].key+'"]');
+  assert.equal(await shortRow.getByTitle("Показать полные пути").count(),0);
+  await longRow.getByTitle("Убрать общую папку").click();
+  await click("Подтвердить");
+  await longRow.waitFor({state:"detached"});
+  await page.waitForFunction(()=>[...document.querySelectorAll(".motion-ghosts")].every(n=>!n.children.length));
+  assert.equal(await page.locator(".shared-folders-panel .motion-list > [data-motion-key]").count(),1);
+  catalog.common_folders=originalCommon;
+  // New project cards appear without remounting an existing project. Opening
+  // the first-folder editor replaces the placeholder at the same layout key.
+  const originalGroups=catalog.project_groups.slice();
+  const projectId="9".repeat(32);
+  await page.locator('.group-project-card').first().evaluate(n=>n.dataset.qaOriginal="1");
+  catalog.project_groups=[{id:projectId,name:"Motion sample",enabled:false,folders:[]},...originalGroups];
+  await nav("Проекты");
+  const added=page.locator(`[data-motion-key="${projectId}"]`);
+  await added.waitFor();
+  assert.equal(await page.locator('.group-project-card[data-qa-original="1"]').count(),1);
+  await added.getByTitle("Добавить папку в Motion sample").click();
+  await added.locator('[data-motion-key="folder-editor"]').waitFor();
+  assert.equal(await added.locator('[data-motion-key="first-folder"]').count(),0);
+  await added.getByRole("button",{name:"Отмена",exact:true}).click();
+  await added.locator('[data-motion-key="first-folder"]').waitFor();
+  catalog.project_groups=originalGroups;
+  await nav("Проекты");
+  await added.waitFor({state:"detached"});
+  await page.waitForFunction(()=>[...document.querySelectorAll(".motion-ghosts")].every(n=>!n.children.length));
+  assert.equal(await page.locator('.group-project-card[data-qa-original="1"]').count(),1);
+  // Long lists scroll independently; the three panels and headings stay put.
+  catalog.project_groups=[...originalGroups,...Array.from({length:9},(_,i)=>({id:String(i+1).repeat(32),name:"Long project "+"a".repeat(120)+i,enabled:false,folders:[]}))];
+  catalog.common_folders=[...originalCommon,...Array.from({length:18},(_,i)=>({key:(i+1).toString(16).padStart(16,"0"),root:"/work/shared-"+i,target:"/home/ubuntu/common/shared-"+i,mode:"read-only",available:true}))];
+  await page.setViewportSize({width:1600,height:850});
+  await nav("Проекты");
+  await page.waitForTimeout(300);
+  const scrollLayout=await page.evaluate(()=>{
+    const main=document.querySelector("main"), list=document.querySelector(".projects-list-scroll"), common=document.querySelector(".common-folders-card"), title=document.querySelector(".projects-list-heading"), side=document.querySelector(".shared-folders-panel");
+    const top=title.getBoundingClientRect().top, sideTop=side.getBoundingClientRect().top;
+    list.scrollTop=500;common.scrollTop=500;
+    return {mainScroll:main.scrollTop,bodyOverflow:document.scrollingElement.scrollHeight-document.scrollingElement.clientHeight,listScroll:list.scrollTop,commonScroll:common.scrollTop,titleStable:top===title.getBoundingClientRect().top,sideStable:sideTop===side.getBoundingClientRect().top,panelsEqual:Math.abs(main.getBoundingClientRect().bottom-side.getBoundingClientRect().bottom)<2};
+  });
+  assert(scrollLayout.listScroll>0&&scrollLayout.commonScroll>0&&scrollLayout.mainScroll===0&&scrollLayout.bodyOverflow<=2&&scrollLayout.titleStable&&scrollLayout.sideStable&&scrollLayout.panelsEqual,JSON.stringify(scrollLayout));
+  catalog.project_groups=originalGroups;catalog.common_folders=originalCommon;
+  // The actual browser must interpolate a stable set of grid tracks, including
+  // the sidebar's centered x position and the main panel width.
+  const beforeWidth=await page.locator("main").evaluate(n=>n.getBoundingClientRect().width);
+  await page.locator("nav").getByRole("button",{name:"Виртуальные машины",exact:true}).click();
+  await page.waitForFunction(()=>{
+    const live=document.querySelector("main > .page"), old=document.querySelector(".content-crossfade-snapshot");
+    return document.querySelector("main > header h1")?.textContent==="Виртуальные машины"&&old?.querySelector("h1")?.textContent==="Проекты"&&old.inert&&old.getAnimations().length>0&&live?.getAnimations().length>0;
+  });
+  await page.waitForFunction(()=>document.querySelector(".workspace")?.getAnimations().some(a=>a.transitionProperty==="grid-template-columns"));
+  await page.waitForTimeout(360);
+  assert(await page.locator("main").evaluate(n=>n.getBoundingClientRect().width)>beforeWidth);
+  assert.equal(await page.locator(".workspace-exit-layer > *").count(),0);
+  await nav("Проекты");
+  await page.setViewportSize({width:1280,height:880});
+  catalog.qemu.vms[0].state="Running";
+  await nav("Проекты");
   await click("Переименовать Atlas");
   await page.getByPlaceholder("Название проекта").filter({ visible: true }).fill("Orion");
   await click("Сохранить");

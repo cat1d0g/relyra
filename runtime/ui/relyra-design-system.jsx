@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef, useId } from 'react';
 
 const glyphs = {
   check: <path d="m5 12 4 4L19 6"/>,
@@ -13,6 +13,19 @@ export function Icon({name}) {
 }
 export function Button({variant='primary', className='', children, ...props}) {
   return <button type="button" className={variant+' '+className} {...props}>{children}</button>;
+}
+export function SegmentedControl({label, options, value, onChange, hidden=false, disabled=false}) {
+  const name=useId();
+  return <fieldset className="segmented-field" hidden={hidden} disabled={disabled}>
+    <legend>{label}</legend>
+    <div className="segmented-options" style={{gridTemplateColumns:"repeat("+options.length+",minmax(0,1fr))"}}>
+      {options.map(([id,text])=><label key={id} className="segment">
+        <input type="radio" name={name} value={id} checked={value===id}
+          onChange={()=>onChange(id)} />
+        <span>{text}</span>
+      </label>)}
+    </div>
+  </fieldset>;
 }
 export function Title({children, description}) {
   return <><h1 className="title" id="step-title">{children}</h1>{description&&<p className="lede">{description}</p>}</>;

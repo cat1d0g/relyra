@@ -51,6 +51,11 @@ try{
   let api=await open();
   const firstCatalog=(await api('catalog')).qemu;
   assert.equal(firstCatalog.capabilities.onboarding,true);
+  if(firstCatalog.capabilities.project_folder_open){
+    await api("project-folder-open",{key:"a".repeat(16)},400);
+    await api("project-folder-open",{path:"/example"},400);
+    await api("project-folder-open",{key:"a".repeat(16)},403,"0".repeat(64));
+  }
   const standard={cpus:2,memory:4096,disk_gib:16,environment:{region:'utc',language:'utc',timezone:'utc'}};
   assert.deepEqual(firstCatalog.vm_defaults,standard);
   const defaults={...standard,cpus:4,memory:2048,disk_gib:20,environment:{region:'berlin',language:'london',timezone:'moscow'}};

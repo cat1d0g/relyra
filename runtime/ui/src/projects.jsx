@@ -1,19 +1,86 @@
+import { useId, useState, useLayoutEffect, useRef } from "react";
+import { Icon } from "../relyra-design-system.jsx";
 import { filters } from "./contracts.js";
 import {
   useRuntime,
+  useSnapshot,
   Card,
   Field,
   Actions,
   Action,
   Stack,
   present,
-  labelled,
   action,
   slot,
+  modalSlot,
+  segmentedField,
   input,
-  options,
   projectIcon,
+  Glyph,
+  MotionList,
 } from "./components.jsx";
+
+function FolderPicker({model, choose, label="Папка на компьютере"}) {
+  return <div className="folder-path-row">
+    <Field label={label} model={model}/>
+    <Action className="folder-picker-button" title="Выбрать каталог" aria-label="Выбрать каталог" run={choose}>
+      <Glyph name="projects"/>
+    </Action>
+  </div>;
+}
+
+function FirstFolderPlaceholder({folderBox, name, live}) {
+  const {hidden} = useSnapshot(folderBox.state);
+  if (!hidden) return null;
+  return <Card className="empty project-first-folder" data-motion-key="first-folder">
+    <Glyph name="projects"/>
+    <h4>Нет папок</h4>
+    <p>Первая папка станет основной папкой проекта.</p>
+    <Action title={"Добавить папку в " + name} run={() => { folderBox.hidden = false; }} disabled={live}>
+      <Glyph name="+"/> Добавить папку
+    </Action>
+  </Card>;
+}
+
+const folderDisplayName = root => root?.split(/[\\/]/).filter(Boolean).at(-1) || root || "Недоступная папка";
+
+function FolderPaths({folderName,root,target,targetLabel="В Ubuntu",main=false}) {
+  const [expanded,setExpanded]=useState(false), [overflow,setOverflow]=useState(false);
+  const id=useId(), ref=useRef(null);
+  useLayoutEffect(()=>{
+    const node=ref.current;
+    if(!node?.querySelectorAll || expanded)return;
+    const measure=()=>setOverflow([...node.querySelectorAll("strong,.folder-path")].some(n=>n.scrollWidth>n.clientWidth+1));
+    measure();
+    const observer=typeof ResizeObserver==="function"?new ResizeObserver(measure):null;
+    observer?.observe(node);
+    return ()=>observer?.disconnect();
+  },[folderName,root,target,main,expanded]);
+  const canExpand=overflow||expanded;
+  const content=<>
+    <span className="folder-path-toggle">
+      <span className="folder-mark"><Glyph name="projects"/></span>
+      <strong title={root || folderName} dir="auto">{folderName}</strong>
+      {main&&<span className="folder-main-badge">Основная папка</span>}
+      {canExpand&&<Icon name="arrow"/>}
+    </span>
+    <span id={id} className="folder-path-details">
+      {root && <span className="folder-location"><span className="folder-path-label">На компьютере</span><small className="folder-path" title={root} dir="auto">{root}</small></span>}
+      <span className="folder-location"><span className="folder-path-label">{targetLabel}</span><small className="folder-path guest-folder-path" title={target} dir="auto">{target}</small></span>
+    </span>
+  </>;
+  function toggle() {
+    // Don't collapse a path when the user has just selected text for copying.
+    const selection=window.getSelection?.();
+    if(selection?.toString() && ref.current?.contains(selection.anchorNode))return;
+    setExpanded(value=>!value);
+  }
+  return <div ref={ref} className={"project-folder-name"+(expanded?" paths-expanded":"")}>
+    {canExpand ? <button type="button" className="folder-path-hitarea" aria-expanded={expanded} aria-controls={id}
+      title={expanded?"Свернуть пути":"Показать полные пути"} onClick={toggle}>{content}</button>
+      : <div className="folder-path-hitarea folder-path-static">{content}</div>}
+  </div>;
+}
 
 function FolderAccess({ folder, project, live }) {
   const { act, apply } = useRuntime();
@@ -40,6 +107,7 @@ function FolderAccess({ folder, project, live }) {
     );
   }
   return (
+    <div className="folder-access-select">
     <select
       value={folder.mode}
       aria-label={"Доступ к " + (folder.root || "папке")}
@@ -49,6 +117,7 @@ function FolderAccess({ folder, project, live }) {
       <option value="read-only">Чтение</option>
       <option value="read-write">Чтение и запись</option>
     </select>
+    </div>
   );
 }
 
@@ -63,6 +132,11 @@ export function projectsFeatures(session) {
       live && !id && (checked.registered !== false || !!checked.overlap);
     const liveCommonReason = session.catalog.live_common_folders?.reason;
     const applyGroup = (op, fields, question) => apply(op, "", fields, question);
+    const firstFolderEnables = id => !!id && session.catalog.qemu.capabilities?.project_first_folder_enable === true &&
+      groups.some(project => project.id === id && !project.folders.length && !project.working_dir);
+    const enableNotice = id => firstFolderEnables(id) ? " Проект будет включён." : "";
+    const folderAlreadyConnected = path => (session.catalog.common_folders || []).some(folder => folder.root === path) ||
+      groups.some(project => project.folders.some(folder => folder.root === path));
     const accessLabel = (mode) =>
       mode === "read-write" ? "Чтение и запись" : mode === "read-only" ? "Чтение" : "Доступ родителя";
     const inherited = (mode) => <small>{"Наследуется: " + accessLabel(mode)}</small>;
@@ -82,7 +156,7 @@ export function projectsFeatures(session) {
                         id,
                         path: checked.path,
                       },
-                      "Использовать эту подпапку как основную папку проекта? Доступ наследуется от родителя.",
+                      "Использовать эту подпапку как основную папку проекта? Доступ наследуется от родителя." + enableNotice(id),
                     )
                   }
                   disabled={live}
@@ -97,15 +171,16 @@ export function projectsFeatures(session) {
     };
     // Update on directory picker and typed paths; final add always rechecks
     // canonical paths on Runtime before showing decisions or changing state.
-    function bindFolderInspector(path, accessField, add, decision, id) {
+    function bindFolderInspector(path, accessField, add, decision, id, requireValidated=false) {
       let seq = 0,
-        timer;
+        timer, verified=null;
       const revision = session.renderRevision;
       const reset = () => {
         seq++;
+        verified=null;
         clearTimeout(timer);
         accessField.hidden = false;
-        add.disabled = folderBlocked(id);
+        add.disabled = requireValidated || folderBlocked(id);
         decision.set();
       };
       const inspect = async () => {
@@ -117,6 +192,8 @@ export function projectsFeatures(session) {
           reset();
           return;
         }
+        if(requireValidated && verified===value && !add.disabled) return;
+        if(requireValidated) add.disabled=true;
         try {
           const checked = await api("project-folder-inspect", "", {
             path: value,
@@ -128,7 +205,8 @@ export function projectsFeatures(session) {
             showParent(checked, id, decision);
           } else {
             accessField.hidden = false;
-            add.disabled = folderBlocked(id) || standaloneBlocked(checked, id);
+            add.disabled = folderBlocked(id) || standaloneBlocked(checked, id) || (requireValidated && checked.overlap?.kind==="child");
+            verified=add.disabled?null:value;
             decision.set();
             if (checked.overlap?.kind === "child")
               decision.extend(<p>{"Внутри папки уже подключён каталог: " + checked.overlap.root}</p>);
@@ -140,8 +218,9 @@ export function projectsFeatures(session) {
         } catch (e) {
           if (request === seq && revision === session.renderRevision && path.value === value) {
             accessField.hidden = false;
-            add.disabled = folderBlocked(id);
-            decision.set();
+            verified=null;
+            add.disabled = requireValidated || folderBlocked(id);
+            decision.set(...(requireValidated?[<p role="status">Каталог не найден или недоступен.</p>]:[]));
           }
         }
       };
@@ -198,7 +277,7 @@ export function projectsFeatures(session) {
                         }
                       : {}),
                   },
-                  "Подключить весь репозиторий с выбранными правами?",
+                  "Подключить весь репозиторий с выбранными правами?" + (folderAlreadyConnected(checked.git_root) ? "" : enableNotice(id)),
                 )
               }
               disabled={
@@ -218,7 +297,7 @@ export function projectsFeatures(session) {
                     path: checked.path,
                     allow_partial_git: true,
                   },
-                  "Подключить только эту папку, без Git и worktree?",
+                  "Подключить только эту папку, без Git и worktree?" + (folderAlreadyConnected(checked.path) ? "" : enableNotice(id)),
                 )
               }
               disabled={folderBlocked(id)}
@@ -237,34 +316,36 @@ export function projectsFeatures(session) {
           path: checked.path,
         },
         id
-          ? "Добавить папку? Если она уже в проекте, станет общей с максимальным доступом."
+          ? folderAlreadyConnected(checked.path)
+            ? "Эта папка уже подключена. Сделать её общей для всех VM?"
+            : "Добавить папку в проект?" + enableNotice(id)
           : liveCommon
-            ? "Добавить эту новую общую папку для всех VM без перезапуска?"
-            : "Добавить общую папку для всех VM? Если она уже подключена, будет сохранён максимальный доступ.",
+            ? "Добавить общую папку для всех VM без перезапуска?"
+            : "Добавить общую папку для всех VM?",
       );
     }
     const common = session.catalog.common_folders || [];
-    const commonBox = slot("div", {
-        className: "project-inline common-folder-editor",
-      }),
+    const dismissCommon=()=> {
+      commonBox.hidden=true;
+      commonPath.value="";
+      commonInspector.reset();
+    };
+    const commonBox = modalSlot("Добавить общую папку","project-inline common-folder-editor",dismissCommon),
       commonPath = input("/путь/к/папке"),
-      commonAccess = options(
-        [
-          ["read-only", "Чтение"],
-          ["read-write", "Чтение и запись"],
-        ],
-        "read-only",
-      ),
+      commonAccess = segmentedField("Доступ", [
+        ["read-only", "Только чтение"],
+        ["read-write", "Чтение и запись"],
+      ], "read-only"),
       commonDecision = slot("div", {});
     commonBox.hidden = true;
-    const commonAccessField = labelled("Доступ", commonAccess),
+    const commonAccessField = commonAccess,
       commonAdd = action(
         "Добавить общую папку",
         () => {
-          commonInspector.reset();
+          commonDecision.set();
           return addFolder(commonPath, commonAccess, null, commonDecision, commonAccessField, commonAdd);
         },
-        folderBlocked(null),
+        true,
         true,
       );
     const commonInspector = bindFolderInspector(
@@ -273,41 +354,36 @@ export function projectsFeatures(session) {
       commonAdd,
       commonDecision,
       null,
+      true,
     );
     commonBox.extend(
-      <Field label="Папка на компьютере" model={commonPath} />,
-      <Actions>
-        <Action
-          run={async () => {
-            commonPath.value = (await api("choose")).path;
-            await commonInspector.inspect();
-          }}
-        >
-          Выбрать каталог
-        </Action>
-        {present(commonAccessField)}
-        {present(commonAdd)}
-        <Action
-          run={() => {
-            commonBox.hidden = true;
-            commonPath.value = "";
-            commonInspector.reset();
-          }}
-        >
-          Отмена
-        </Action>
-      </Actions>,
+      <FolderPicker model={commonPath} choose={async () => {
+        commonPath.value = (await api("choose")).path;
+        await commonInspector.inspect();
+      }}/>,
+      present(commonAccessField),
       commonDecision,
+      <Actions>
+        <Action run={dismissCommon}>Отмена</Action>
+        {present(commonAdd)}
+      </Actions>,
     );
+    function openFolder(f) {
+      return projectIcon("open", "Открыть папку на компьютере", async () => {
+        if(session.catalog.qemu.capabilities?.project_folder_open){
+          const result=await api("project-folder-open","",{key:f.key});
+          if(result.state!=="opened")throw Error("Runtime не подтвердил открытие папки.");
+        }else{
+          session.notice("Открытие папки станет доступно после обновления Runtime.");
+        }
+      }, !f.available || !f.root);
+    }
     const commonRows = common.map((f) => {
+      const folderName=folderDisplayName(f.root);
+      const target=f.overlapping_parent || f.target || "Не подключена";
       return (
-        <div className="project-folder-row">
-          <div className="project-folder-name">
-            <strong>{f.root || "Недоступная папка"}</strong>
-            <small>
-              {f.overlapping_parent ? "Подпапка: " + f.overlapping_parent : f.target || "Общая папка"}
-            </small>
-          </div>
+        <div className="project-folder-row common-folder-row" data-motion-key={f.key} key={f.key}>
+          <FolderPaths folderName={folderName} root={f.root} target={target} targetLabel={f.overlapping_parent ? "Родительская папка" : "В Ubuntu"}/>
           {present(
             f.overlapping_parent ? (
               inherited(f.overlapping_parent_mode)
@@ -315,8 +391,9 @@ export function projectsFeatures(session) {
               <FolderAccess folder={f} live={live} />
             ),
           )}
+          {openFolder(f)}
           {projectIcon(
-            "×",
+            "trash",
             "Убрать общую папку",
             () =>
               applyGroup(
@@ -333,8 +410,8 @@ export function projectsFeatures(session) {
       );
     });
     const commonCard = (
-      <Card>
-        <div className="project-row project-heading">
+      <Stack>
+        <div className="project-row project-heading section-heading">
           <h3>Общие папки</h3>
           <span className="project-spacer" />
           {projectIcon(
@@ -346,6 +423,7 @@ export function projectsFeatures(session) {
             folderBlocked(null),
           )}
         </div>
+        <Card className="common-folders-card">
         {present(
           live
             ? [
@@ -360,12 +438,19 @@ export function projectsFeatures(session) {
             : [],
         )}
         {present(commonBox)}
-        {present(commonRows)}
-        {present(!commonRows.length ? [<p>Папки без привязки к проекту, доступные всем VM.</p>] : [])}
-      </Card>
+        <MotionList resize items={commonRows} empty={
+          <Card className="empty common-folders-empty" data-motion-key="empty-common">
+            <Glyph name="projects"/>
+            <h4>Пока нет общих папок</h4>
+            <p>Добавленные папки будут доступны всем VM.</p>
+          </Card>
+        }/>
+        </Card>
+      </Stack>
     );
     const createBox = slot("div", {
         className: "project-inline",
+        "data-motion-key":"create-project",
       }),
       createName = input("Название проекта");
     const plus = projectIcon("+", "Создать проект", () => {
@@ -396,16 +481,22 @@ export function projectsFeatures(session) {
         </Action>
       </Actions>,
     );
+    // A blank catalog has no old grants to migrate. Creating its first
+    // project/folder initializes the grouped registry through the native API.
+    const needsLegacyMigration = !session.catalog.project_groups_active &&
+      (groups.length > 0 || session.catalog.projects.length > 0 ||
+       (session.catalog.common_folders?.length ?? 0) > 0 ||
+       (session.catalog.qemu.errors?.length ?? 0) > 0);
     const header = (
-      <Stack>
-        <div className="project-row project-heading">
+      <Stack data-motion-key="projects-header" key="projects-header">
+        <div className="project-row project-heading section-heading">
           <h3>
             Мои проекты <small>{groups.length}</small>
           </h3>
           <span className="project-spacer" />
           {present(plus)}
         </div>
-        {present(createBox)}
+        <MotionList resize items={[createBox]} className="project-header-motion"/>
         {present(live ? [<p>Чтобы изменить доступ к папкам проекта, остановите все VM.</p>] : [])}
         {present(
           session.catalog.project_groups_overlap
@@ -418,19 +509,18 @@ export function projectsFeatures(session) {
             : [],
         )}
         {present(
-          !session.catalog.project_groups_active
+          needsLegacyMigration
             ? [
                 <p>
-                  При первом изменении доступ станет общим для всех VM. Сохраняются только права, которые уже
-                  были у всех VM.
+                  Есть настройки из старой версии. При переходе сохранятся только права доступа, общие для всех VM.
                 </p>,
                 <Action
                   run={() =>
-                    applyGroup("project-groups-init", {}, "Применить единые настройки проектов ко всем VM?")
+                    applyGroup("project-groups-init", {}, "Перенести старые настройки проектов? Будут сохранены только общие права доступа.")
                   }
                   disabled={live}
                 >
-                  Применить общие настройки
+                  Перенести старые настройки
                 </Action>,
               ]
             : [],
@@ -455,6 +545,7 @@ export function projectsFeatures(session) {
     const cards = groups.map((p) => {
       const renameBox = slot("div", {
           className: "project-inline",
+          "data-motion-key":"rename",
         }),
         newName = input("Название проекта", p.name);
       renameBox.hidden = true;
@@ -489,18 +580,16 @@ export function projectsFeatures(session) {
       );
       const folderBox = slot("div", {
           className: "project-inline",
+          "data-motion-key":"folder-editor",
         }),
         path = input("/путь/к/папке"),
-        access = options(
-          [
-            ["read-only", "Чтение"],
-            ["read-write", "Чтение и запись"],
-          ],
-          "read-only",
-        ),
+        access = segmentedField("Доступ", [
+          ["read-only", "Только чтение"],
+          ["read-write", "Чтение и запись"],
+        ], "read-only"),
         decision = slot("div", {});
       folderBox.hidden = true;
-      const accessField = labelled("Доступ", access),
+      const accessField = access,
         add = action(
           "Добавить",
           () => {
@@ -512,74 +601,46 @@ export function projectsFeatures(session) {
         );
       const inspector = bindFolderInspector(path, accessField, add, decision, p.id);
       folderBox.extend(
-        <Field label="Папка на компьютере" model={path} />,
-        <Actions>
-          <Action
-            run={async () => {
-              path.value = (await api("choose")).path;
-              await inspector.inspect();
-            }}
-          >
-            Выбрать каталог
-          </Action>
-          {present(accessField)}
-          {present(add)}
-          <Action
-            run={() => {
-              folderBox.hidden = true;
-              path.value = "";
-              inspector.reset();
-            }}
-          >
-            Отмена
-          </Action>
-        </Actions>,
+        <FolderPicker model={path} choose={async () => {
+          path.value = (await api("choose")).path;
+          await inspector.inspect();
+        }}/>,
+        present(accessField),
         decision,
+        <div className="folder-editor-actions actions">
+          <Action run={() => {
+            folderBox.hidden = true;
+            path.value = "";
+            inspector.reset();
+          }}>Отмена</Action>
+          {present(add)}
+        </div>,
       );
+      const emptyProject = !p.folders.length && !p.working_dir;
       const git = p.git_state || {},
         gitLabel = git.git
           ? "Git-репозиторий найден · " +
             (git.repository_writable ? "чтение и запись" : "чтение") +
             (git.owner_worktree ? " · worktree для остановленной VM" : "")
           : git.reason === "no-git"
-            ? "Git не инициализирован"
+            ? "Нет Git-репозитория"
             : git.reason === "root-outside"
               ? "Корень Git не подключён"
-              : "Git недоступен";
-      const gitRow = (
-        <div className="project-row project-git-row">
-          <p>{gitLabel}</p>
-          <span className="project-spacer" />
-          {present(
-            git.can_init
-              ? [
-                  <Action
-                    run={() =>
-                      applyGroup(
-                        "project-git-init",
-                        {
-                          id: p.id,
-                        },
-                        "Создать Git-репозиторий на Mac в рабочем каталоге? Вложенные репозитории и существующий Git не будут изменены.",
-                      )
-                    }
-                  >
-                    Инициализировать Git
-                  </Action>,
-                ]
-              : [],
-          )}
-        </div>
-      );
+              : "Git не проверен";
+      const gitRow = git.can_init ? (
+        <Action className="project-git-init" title="Инициализировать Git" aria-label="Настроить Git"
+          run={() => applyGroup("project-git-init", {id:p.id},
+            "Создать Git-репозиторий на Mac в рабочем каталоге? Вложенные репозитории и существующий Git не будут изменены.")}>
+          <Glyph name="git"/><span>Настроить Git</span>
+        </Action>
+      ) : <div className="project-git-status" title={gitLabel} aria-label={gitLabel}><span className="git-status-icon"><Glyph name="git"/></span><span>{gitLabel}</span></div>;
       const alias = p.working_dir?.alias ? (
-        <div className="project-folder-row">
-          <div className="project-folder-name">
-            <strong>{p.working_dir.root}</strong>
-            <small>{"Основная папка · " + p.working_dir.target}</small>
-          </div>
+        <div className="project-folder-row project-mounted-row" data-motion-key="working-alias" key="working-alias">
+          <FolderPaths folderName={folderDisplayName(p.working_dir.root)} root={p.working_dir.root} target={p.working_dir.target || "Не подключена"} main/>
+          <div className="project-folder-actions">
           {inherited(p.working_dir.mode)}
           {projectIcon(
-            "×",
+            "trash",
             "Убрать рабочий каталог",
             () =>
               applyGroup(
@@ -592,11 +653,12 @@ export function projectsFeatures(session) {
             live,
             "danger",
           )}
+          </div>
         </div>
       ) : null;
       const titleRow = (
-        <div className="project-row project-heading">
-          <h3>{p.name}</h3>
+        <div className="project-row project-heading project-card-heading" data-motion-key="title" key="title">
+          <h3 className="project-title" title={p.name}>{p.name}</h3>
           {projectIcon(
             "✎",
             "Переименовать " + p.name,
@@ -606,7 +668,7 @@ export function projectsFeatures(session) {
             live && !session.catalog.project_groups_active,
           )}
           {projectIcon(
-            "×",
+            "trash",
             "Удалить " + p.name,
             () =>
               applyGroup(
@@ -620,36 +682,24 @@ export function projectsFeatures(session) {
             "danger",
           )}
           <span className="project-spacer" />
-          {projectIcon(
-            "⏻",
-            p.enabled ? "Отключить проект для всех VM" : "Включить проект для всех VM",
-            () =>
-              applyGroup(
-                "project-group-toggle",
-                {
-                  id: p.id,
-                  enabled: !p.enabled,
-                },
-                (p.enabled ? "Отключить" : "Включить") + " проект для всех VM?",
-              ),
-            live || (!p.folders.length && !p.working_dir),
-            p.enabled ? "enabled" : "",
-          )}
+          {!emptyProject && gitRow}
+          <Action className={"vm-power-switch project-switch" + (p.enabled ? " on" : "")}
+            role="switch" aria-checked={String(p.enabled)}
+            aria-label={p.enabled ? "Отключить проект для всех VM" : "Включить проект для всех VM"}
+            title={p.enabled ? "Отключить проект для всех VM" : "Включить проект для всех VM"}
+            disabled={live || emptyProject}
+            run={() => applyGroup("project-group-toggle", {id:p.id, enabled:!p.enabled},
+              (p.enabled ? "Отключить" : "Включить") + " проект для всех VM?") }>
+            <span className="vm-switch-track"><span className="vm-switch-thumb"/></span>
+          </Action>
         </div>
       );
       const rows = p.folders.map((f) => {
         return (
-          <div className="project-folder-row">
-            <div className="project-folder-name">
-              <strong>{f.root || "Недоступная папка"}</strong>
-              <small>
-                {f.overlapping_parent
-                  ? "Подпапка: " + f.overlapping_parent
-                  : f.main
-                    ? "Основная папка"
-                    : f.target || "Дополнительная папка"}
-              </small>
-            </div>
+          <div className="project-folder-row project-mounted-row" data-motion-key={f.key} key={f.key}>
+            <FolderPaths folderName={folderDisplayName(f.root)} root={f.root} target={f.target || "Не подключена"} main={f.main}/>
+            {f.overlapping_parent && <small className="folder-parent-note">{"Подпапка: " + f.overlapping_parent}</small>}
+            <div className="project-folder-actions">
             {present(
               f.overlapping_parent ? (
                 inherited(f.overlapping_parent_mode)
@@ -697,8 +747,9 @@ export function projectsFeatures(session) {
                   ]
                 : [],
             )}
+            {openFolder(f)}
             {projectIcon(
-              "×",
+              "trash",
               "Убрать папку",
               () =>
                 applyGroup(
@@ -712,40 +763,31 @@ export function projectsFeatures(session) {
               live,
               "danger",
             )}
+            </div>
           </div>
         );
       });
-      return (
-        <Card>
-          {titleRow}
-          {present(renameBox)}
-          {gitRow}
-          {present(alias)}
-          <div className="project-row project-subheading">
-            <h4>Папки</h4>
-            <span className="project-spacer" />
-            {projectIcon(
-              "+",
-              "Добавить папку в " + p.name,
-              () => {
-                folderBox.hidden = !folderBox.hidden;
-              },
-              live,
-            )}
-          </div>
-          {present(folderBox)}
-          {present(rows)}
-          {present(
-            !rows.length && !p.working_dir ? [<p>Добавьте основную папку, чтобы включить проект.</p>] : [],
-          )}
-        </Card>
-      );
+      const folderHeading = <div className="project-row project-subheading section-heading" data-motion-key="folder-heading" key="folder-heading">
+        <h4>Папки</h4>
+        {projectIcon("+", "Добавить папку в " + p.name, () => { folderBox.hidden = !folderBox.hidden; }, live)}
+      </div>;
+      return <Card data-motion-key={p.id} key={p.id} className="group-project-card">
+        <MotionList resize items={[
+          titleRow, renameBox,
+          emptyProject ? <FirstFolderPlaceholder key="first-folder" folderBox={folderBox} name={p.name} live={live}/> : folderHeading,
+          folderBox, ...(!emptyProject && alias ? [alias] : []), ...rows,
+        ]}/>
+      </Card>;
     });
     const requested = imported && session.catalog.projects.find((p) => p.key === imported.context.project);
     return [
       commonCard,
       header,
-      ...cards,
+      ...(cards.length ? cards : [<Card className="empty project-empty" data-motion-key="empty-projects" key="empty-projects">
+        <Glyph name="projects"/>
+        <h3>Пока нет проектов</h3>
+        <p>Нажмите «+» рядом с заголовком «Мои проекты», чтобы добавить первый проект.</p>
+      </Card>]),
       ...(requested
         ? [
             <Card>
@@ -828,15 +870,10 @@ export function projectsFeatures(session) {
       <Card>
         <h3>Добавить папку</h3>
         <p>Папка появится в пуле. Доступ VM разрешается отдельно.</p>
-        <Field label="Каталог на компьютере" model={path} />
+        <FolderPicker label="Каталог на компьютере" model={path} choose={async () => {
+          path.value = (await api("choose")).path;
+        }}/>
         <Actions>
-          <Action
-            run={async () => {
-              path.value = (await api("choose")).path;
-            }}
-          >
-            Выбрать каталог
-          </Action>
           <Action
             run={() =>
               apply("add", "", {

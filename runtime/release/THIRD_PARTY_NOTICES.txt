@@ -1,4 +1,4 @@
-THIRD-PARTY LICENSING NOTICES FOR relyra 0.1.0 (macOS ARM64)
+THIRD-PARTY LICENSING NOTICES FOR relyra 0.1.3 (macOS ARM64)
 ===========================================================
 
 This index accompanies the signed binary distribution relyra-macos-aarch64.zip.
@@ -29,7 +29,9 @@ Static guest runtime:
 
 Web interface (React migration):
   React 19.3.1, React DOM 19.3.1 and Scheduler 0.28.0: MIT licenses,
-  exact notices embedded at the beginning of runtime/ui/app.js.
+  exact notices embedded at the beginning of runtime/ui/app.js and included
+  as web/react-19.3.1/LICENSE, web/react-dom-19.3.1/LICENSE and
+  web/scheduler-0.28.0/LICENSE.
   esbuild 0.28.2 is a build-only dependency, not shipped.
 
 Web terminal:
@@ -471,3 +473,6 @@ b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0  rust-1.98.1/li
 f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443  rust-1.98.1/licenses/Unicode-3.0.txt
 e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  xterm/addon-fit.LICENSE
 b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  xterm/xterm.LICENSE
+da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93  web/react-19.3.1/LICENSE
+da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93  web/react-dom-19.3.1/LICENSE
+da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93  web/scheduler-0.28.0/LICENSE

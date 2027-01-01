@@ -35,13 +35,14 @@ export function createSession(token, owner, { send, confirm } = {}) {
           ui.update({ dialog: null });
           resolve(choice === true);
         }
-        ui.update({ dialog: { id, question, finish } });
+        ui.update({ dialog: { id, question, finish, anchor: session.confirmAnchor ?? document.activeElement } });
       }));
   const session = {
     api,
     act,
     ask,
     load,
+    refreshProjects,
     apply,
     ui,
     notice,
@@ -102,9 +103,10 @@ export function createSession(token, owner, { send, confirm } = {}) {
   function notice(status, bad = false) {
     ui.update({ status, bad });
   }
-  async function act(fn) {
+  async function act(fn, anchor=null) {
     if (session.busy) return;
     session.busy = true;
+    session.confirmAnchor = anchor;
     session.clearManagement();
     ui.update({ progress: "Запрос…", status: "" });
     try {
@@ -113,6 +115,7 @@ export function createSession(token, owner, { send, confirm } = {}) {
       notice(e.message || "Не удалось выполнить запрос", true);
     } finally {
       session.busy = false;
+      session.confirmAnchor = null;
       ui.update({ progress: "" });
     }
   }
@@ -123,8 +126,9 @@ export function createSession(token, owner, { send, confirm } = {}) {
       throw Error("Некорректный каталог Runtime.");
     const cap = catalog.qemu.capabilities || {};
     if (firstLoad && cap.onboarding === true && !catalog.qemu.vms.length) next = "setup";
+    const readVersion=firstLoad || next === "updates";
     firstLoad = false;
-    if (next === "updates") {
+    if (readVersion) {
       try {
         session.releaseUpdate = await api("release-update-status");
       } catch {
@@ -146,9 +150,27 @@ export function createSession(token, owner, { send, confirm } = {}) {
         session.hostPaseo = null;
       }
     }
+    // Finish read-only loading first; capture the old view only when the new
+    // catalog is ready to commit. Ordinary refreshes skip this entirely.
+    if(session.catalog && next!==session.tab) await session.beforeNavigate?.(next);
     session.catalog = catalog;
     session.tab = next;
     render();
+  }
+  let refreshingProjects=false;
+  async function refreshProjects(idle) {
+    if(refreshingProjects||session.tab!=="projects"||!idle())return;
+    refreshingProjects=true;
+    const revision=session.renderRevision;
+    try {
+      const catalog=await api("catalog");
+      if(!Array.isArray(catalog.projects)||!Array.isArray(catalog.qemu?.vms))return;
+      if(session.tab!=="projects"||session.renderRevision!==revision||!idle())return;
+      if(JSON.stringify(catalog)===JSON.stringify(session.catalog))return;
+      session.catalog=catalog;
+      render();
+    } catch { /* background check is retried when the view is next idle */ }
+    finally { refreshingProjects=false; }
   }
   async function apply(op, name, data, question) {
     requireNoHostPlan();

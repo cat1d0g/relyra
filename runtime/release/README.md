@@ -11,7 +11,7 @@ Build separately for each supported macOS architecture on a trusted build machin
 ```sh
 cd runtime
 ./build-rust.sh /absolute/private/output/dist
-node release/pack.mjs 0.1.1 /absolute/private/release-ed25519-key /absolute/private/new-release /absolute/private/output/dist
+node release/pack.mjs 0.1.3 /absolute/private/release-ed25519-key /absolute/private/new-release /absolute/private/output/dist
 ```
 
 A second sealed distribution (for the other architecture) may be supplied as an
@@ -34,7 +34,7 @@ independent proof. The private key is not part of this source tree.
 
 After an authorized review, publish the signed output files together with the
 third-party license notices on
-`cat1d0g/relyra` as a stable release tagged `v0.1.1`. Prefer immutable releases.
+`cat1d0g/relyra` as a stable release tagged `v0.1.3`. Prefer immutable releases.
 The uploader must be logged into the intended publishing account. Do not publish
 an unsigned archive or private key. Existing VM disks and state are never release
 assets. An update may be applied only with the native runtime stopped and its
