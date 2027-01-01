@@ -408,7 +408,7 @@ impl LocalOwner {
         g.validate()?;
         Ok(g)
     }
-    pub(super) fn project_group_view(&self, value: &mut Value) -> Result<()> {
+    pub(super) fn project_group_view(&mut self, value: &mut Value) -> Result<()> {
         let saved = Groups::load(&self.runtime.root)?;
         value["project_groups_active"] = json!(saved.is_some());
         let g = match saved {
@@ -458,6 +458,34 @@ impl LocalOwner {
             .any(|b| a.key != b.key && Path::new(&b.root).starts_with(&a.root))));
         value["project_groups"] = g.view(&self.runtime.index);
         value["common_folders"] = g.common_view(&self.runtime.index);
+        // Presentation readiness is a fresh owner observation, not an authorization.
+        // The transaction still repeats every check on the actual requested path.
+        let rows=value["qemu"]["vms"].as_array().ok_or(Error::Invalid)?;
+        let live_names=rows.iter().filter(|v|v["state"]!="Stopped").filter_map(|v|v["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let has_live=rows.iter().any(|v|v["state"]!="Stopped");
+        let reason=if !has_live {"stopped"}
+            else if value["project_groups_active"]!=true||!correct||value["project_groups_overlap"]==true||!value["qemu"]["errors"].as_array().is_some_and(|e|e.is_empty()) {"policy"}
+            else if live_names.is_empty()||rows.iter().any(|v|v["name"].as_str().is_none()) {"unavailable"}
+            else {
+                let mut reason="ready";
+                for name in &live_names {
+                    match self.runtime.root.marker_read(name,"mount-service") {
+                        Ok(marker) if self.runtime.relay.supports_live_files && marker.as_deref()==Some(self.runtime.relay.version.as_bytes())=>{},
+                        Ok(_)=>{reason="guest-update";break;},
+                        Err(_)=>{reason="unavailable";break;},
+                    }
+                    if let Err(e)=self.runtime.pool.live_common_available(name) {
+                        reason=if e.message()=="Горячие папки требуют актуального гостевого сервиса и перезапуска VM" {"guest-update"} else {"unavailable"};break;
+                    }
+                }
+                if reason=="ready" && rows.iter().any(|v|v["name"].as_str().is_none_or(|name|self.check_vm(name).is_err()||self.group_check_start(name).is_err())){reason="unavailable";}
+                reason
+            };
+        value["live_common_folders"]=json!({"ready":reason=="ready","reason":reason});
+        for row in value["common_folders"].as_array_mut().ok_or(Error::Invalid)? {
+            let key=row["key"].as_str().ok_or(Error::Invalid)?;
+            row["live_removable"]=json!(reason=="ready"&&row["available"]==true&&!g.groups.iter().any(|p|p.working.as_ref().is_some_and(|w|w.key==key)));
+        }
         if value["project_groups_active"] == true {
             let rows=value["project_groups"].as_array().unwrap().iter().filter_map(|p|{let cwd=p["working_dir"]["target"].as_str()?;Some(json!({"id":p["id"],"name":p["name"],"cwd":cwd,"active":p["working_dir"]["available"],"git":p["git_state"]["git"],"worktree":p["git_state"]["worktree"],"reason":p["git_state"]["reason"]}))}).collect::<Vec<_>>();
             let raw = serde_json::to_vec(&json!({"version":1,"projects":rows}))
@@ -671,7 +699,10 @@ impl LocalOwner {
                     g.child(&self.runtime.index, &path)
                         .map(|p| json!({"kind":"child","root":p.root,"key":p.key}))
                 });
-            return Ok(json!({"path":path,"git_root":root,"overlap":overlap}));
+            let registered=self.runtime.index.projects.iter().any(|p|Path::new(&p.root)==path);
+            let git_root_registered=root.as_ref().is_some_and(|r|self.runtime.index.projects.iter().any(|p|Path::new(&p.root)==r));
+            let git_root_overlap=root.as_ref().is_some_and(|r|g.parent(&self.runtime.index,r,true).is_some()||g.child(&self.runtime.index,r).is_some());
+            return Ok(json!({"path":path,"git_root":root,"overlap":overlap,"registered":registered,"git_root_registered":git_root_registered,"git_root_overlap":git_root_overlap}));
         }
         if op == "project-git-init" && shape(&["operation", "name", "id"]) {
             let group = g

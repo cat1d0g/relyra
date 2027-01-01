@@ -345,13 +345,105 @@ pub(crate) fn prepare(cache: &File, stage: &File, gib: u32) -> Result<Geometry> 
     let source = leaf(cache, release, libc::O_RDONLY, false)?;
     prepare_image(&source, stage, pin, gib)
 }
-fn prepare_image(source: &File, stage: &File, pin: &str, gib: u32) -> Result<Geometry> {
-    let size = validate_size(gib)?;
-    let _hold = locked(stage)?;
-    let source_len = source.metadata()?.len();
-    if source_len == 0 || source_len > 8 * GIB {
+// Darwin clones are copy-on-write, not hard links. Source and destination
+// are already pinned descriptors; the destination is one fixed leaf in the
+// fresh private staging directory. Never resolve a supplied source pathname.
+#[cfg(target_os = "macos")]
+fn clone_unsupported(e: &io::Error) -> bool {
+    e.raw_os_error().is_some_and(|code| {
+        [libc::EXDEV, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS].contains(&code)
+    })
+}
+#[cfg(target_os = "macos")]
+fn clone_metadata_eligible(file: &File) -> Result<bool> {
+    // clonefile can preserve extended attributes whereas the byte-copy path
+    // never imports them. Do not copy resource forks or arbitrary xattrs with
+    // the base image. macOS itself may attach com.apple.provenance metadata.
+    let fd = file.as_raw_fd();
+    let n = unsafe { libc::flistxattr(fd, std::ptr::null_mut(), 0, 0) };
+    if n < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    if n == 0 {
+        return Ok(true);
+    }
+    if n > 4096 {
+        return Ok(false);
+    }
+    let mut names = [0u8; 4096];
+    let n = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
+    if n < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    if n == 0 {
+        return Ok(true);
+    }
+    let bytes = names.get(..n as usize).ok_or_else(invalid)?;
+    let names = bytes.strip_suffix(&[0]).ok_or_else(invalid)?;
+    Ok(names
+        .split(|&b| b == 0)
+        .all(|name| name == b"com.apple.provenance"))
+}
+#[cfg(target_os = "macos")]
+fn clone_base(source: &File, stage: &File) -> Result<Option<File>> {
+    if match clone_metadata_eligible(source) {
+        Ok(eligible) => !eligible,
+        Err(Error::Io(e)) if clone_unsupported(&e) => true,
+        Err(e) => return Err(e),
+    } {
+        // Metadata unsuitable for cloning: use create-new byte copy without
+        // ever attempting a clone. No arbitrary xattrs are imported.
+        return Ok(None);
+    }
+    // Cloning doesn't require the complete logical source size in free space;
+    // still require the same reserve as before for metadata and VM creation.
+    room(stage, 0)?;
+    // <sys/clonefile.h>: CLONE_NOFOLLOW | CLONE_NOOWNERCOPY. CLONE_ACL is
+    // deliberately not requested; a cloned image must belong to this owner.
+    const FLAGS: u32 = 0x0001 | 0x0002;
+    let rc = unsafe {
+        libc::fclonefileat(
+            source.as_raw_fd(),
+            stage.as_raw_fd(),
+            c"base.qcow2".as_ptr(),
+            FLAGS,
+        )
+    };
+    if rc != 0 {
+        let error = io::Error::last_os_error();
+        if !clone_unsupported(&error) {
+            return Err(error.into());
+        }
+        // Only a known unsupported/cross-device filesystem result and a
+        // confirmed absent leaf permit fallback. Never unlink or overwrite
+        // partial creation, a symlink, or another invocation's destination.
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        let rc = unsafe {
+            libc::fstatat(
+                stage.as_raw_fd(),
+                c"base.qcow2".as_ptr(),
+                st.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if rc != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+            return Ok(None);
+        }
+        return Err(error.into());
+    }
+    // The pinned source cache may be owner-writable and group-readable.
+    // Open the new file without following links and seal it before use.
+    let cloned = leaf(stage, BASE, libc::O_RDONLY, false)?;
+    if id(source)? == id(&cloned)? || !clone_metadata_eligible(&cloned)? {
         return Err(invalid());
     }
+    Ok(Some(cloned))
+}
+#[cfg(not(target_os = "macos"))]
+fn clone_base(_: &File, _: &File) -> Result<Option<File>> {
+    Ok(None)
+}
+fn copy_base(source: &File, stage: &File, source_len: u64) -> Result<File> {
     room(stage, source_len)?;
     let mut b = leaf(
         stage,
@@ -372,11 +464,28 @@ fn prepare_image(source: &File, stage: &File, pin: &str, gib: u32) -> Result<Geo
         count += n as u64;
     }
     b.flush()?;
+    Ok(b)
+}
+fn prepare_image(source: &File, stage: &File, pin: &str, gib: u32) -> Result<Geometry> {
+    let size = validate_size(gib)?;
+    let _hold = locked(stage)?;
+    let source_len = source.metadata()?.len();
+    if source_len == 0 || source_len > 8 * GIB {
+        return Err(invalid());
+    }
+    let b = match clone_base(source, stage)? {
+        Some(cloned) => cloned,
+        None => copy_base(source, stage, source_len)?,
+    };
     b.set_permissions(fs::Permissions::from_mode(0o400))?;
     b.sync_all()?;
-    if count != source_len || source.metadata()?.len() != source_len || digest(&b)? != pin {
+    if b.metadata()?.len() != source_len
+        || source.metadata()?.len() != source_len
+        || digest(&b)? != pin
+    {
         return Err(Error::Project("Base image checksum mismatch"));
     }
+    still(stage, BASE, &b)?;
     if capacity(&b, false)? > size {
         return Err(Error::Project("VM disk smaller than base"));
     }
@@ -503,6 +612,88 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
         }
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_clone_is_independent_and_does_not_overwrite() {
+        let x = Fx::new();
+        let cloned = match clone_base(&x.source, &x.vm).unwrap() {
+            Some(file) => file,
+            None => {
+                // A non-APFS test volume can legitimately lack cloning.
+                let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+                assert_eq!(
+                    unsafe { libc::fstatfs(x.vm.as_raw_fd(), info.as_mut_ptr()) },
+                    0
+                );
+                let info = unsafe { info.assume_init() };
+                let kind = unsafe { std::ffi::CStr::from_ptr(info.f_fstypename.as_ptr()) };
+                assert_ne!(
+                    kind.to_bytes(),
+                    b"apfs",
+                    "APFS clone unexpectedly unavailable"
+                );
+                return;
+            }
+        };
+        assert_ne!(id(&x.source).unwrap(), id(&cloned).unwrap());
+        assert_eq!(cloned.metadata().unwrap().nlink(), 1);
+        assert_eq!(digest(&cloned).unwrap(), x.pin);
+        x.source.write_all_at(b"Changed", 4096).unwrap();
+        assert_ne!(digest(&x.source).unwrap(), x.pin);
+        assert_eq!(digest(&cloned).unwrap(), x.pin);
+        assert!(clone_base(&x.source, &x.vm).is_err());
+        assert_eq!(digest(&cloned).unwrap(), x.pin);
+        let y = Fx::new();
+        symlink(y.path.join("source"), y.path.join(BASE)).unwrap();
+        assert!(prepare_image(&y.source, &y.vm, &y.pin, 3).is_err());
+        assert!(fs::symlink_metadata(y.path.join(BASE))
+            .unwrap()
+            .is_symlink());
+        assert_eq!(digest(&y.source).unwrap(), y.pin);
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn darwin_nonclone_metadata_uses_clean_byte_copy() {
+        let x = Fx::new();
+        let attr = c"com.relyra.synthetic-private-fixture";
+        let value = b"not-part-of-image";
+        let rc = unsafe {
+            libc::fsetxattr(
+                x.source.as_raw_fd(),
+                attr.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            assert!(clone_unsupported(&io::Error::last_os_error()));
+            return;
+        }
+        assert!(!clone_metadata_eligible(&x.source).unwrap());
+        assert!(clone_base(&x.source, &x.vm).unwrap().is_none());
+        assert!(!x.path.join(BASE).exists());
+        let _ = x.ready();
+        let b = leaf(&x.vm, BASE, libc::O_RDONLY, true).unwrap();
+        assert_eq!(digest(&b).unwrap(), x.pin);
+        assert!(clone_metadata_eligible(&b).unwrap());
+        assert_eq!(b.metadata().unwrap().mode() & 0o777, 0o400);
+    }
+    #[test]
+    fn byte_copy_never_overwrites_existing_leaf() {
+        let x = Fx::new();
+        let existing = leaf(
+            &x.vm,
+            BASE,
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL,
+            true,
+        )
+        .unwrap();
+        existing.write_all_at(b"sentinel", 0).unwrap();
+        assert!(copy_base(&x.source, &x.vm, x.source.metadata().unwrap().len()).is_err());
+        assert_eq!(fs::read(x.path.join(BASE)).unwrap(), b"sentinel");
     }
     #[test]
     fn prepare_and_grow_readback() {

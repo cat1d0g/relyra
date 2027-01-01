@@ -1,4 +1,4 @@
-# Lyra Dispatch owner handoff
+# relyra Dispatch owner handoff
 
 Separate opt-in Paseo plugin for the clean Rust dispatch queue. It has no
 agent-open hook, model-call tool, automatic host discovery, credential

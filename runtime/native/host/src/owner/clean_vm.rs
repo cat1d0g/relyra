@@ -512,6 +512,38 @@ impl LivePool {
         if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
         Ok(json!({"status":if ip.is_some(){"online"}else{"unavailable"},"ip":ip.map(|i|i.to_string())}))
     }
+    pub(crate) fn clean_paseo_scope(&mut self,name:&str,generation:&str)->Result<()> {
+        self.verify_owner()?;
+        if self.reap(name)?{return Err(STALE);}
+        let state=self.state();
+        let vm=self.live.get(name).ok_or(Error::Project("Start the VM to stage Paseo"))?;
+        if vm.terminal!=generation||vm.mount_authority_lost||vm.uncertain{return Err(STALE);}
+        let record=self.pool.record(name)?;
+        let plan=vm.mount_plan.as_ref().ok_or(STALE)?;
+        // Native Runtime always exposes an empty skills projection. Allow it
+        // only if the pinned owner registry has zero enabled skill IDs.
+        let skills=state.read("skills/registry.json")?;
+        let enabled_skills=lyra_runtime_core::skill_registry_schema::enabled_ids(skills.as_deref())?;
+        if !record.shares.is_empty() || plan.catalog().shares().next().is_some() || !enabled_skills.is_empty() || record.hardware.bridge || record.raw_network.as_deref()!=Some(b"\"offline\"") ||
+            vm.clean.as_ref().and_then(|r|r.proxy.as_ref()).is_some() {
+            return Err(Error::Project("Stage Paseo only on an isolated offline VM without project mounts"));
+        }
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        let pin=vm.clean.as_ref().and_then(|r|r.local_ssh.as_ref()).ok_or(Error::Project("Enable local SSH management before staging Paseo"))?;
+        if pin.verify_ready()?!=Readiness::Ready{return Err(Error::Project("VM local SSH is not ready"));}
+        Ok(())
+    }
+    pub(crate) fn clean_stage_paseo(&mut self,name:&str,generation:&str)->Result<Value>{
+        self.clean_paseo_scope(name,generation)?;
+        let state=self.state();
+        let vm=self.live.get(name).ok_or(STALE)?;
+        let pin=vm.clean.as_ref().and_then(|r|r.local_ssh.as_ref()).ok_or(STALE)?;
+        pin.stage_paseo(&state)?;
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        Ok(json!({"state":"staged","version":"0.22.4","arch":"arm64","daemon_started":false,"provider_configured":false}))
+    }
     pub(crate) fn clean_apply_environment(&mut self,name:&str,env:&crate::owner::local::vm_preferences::Environment)->Result<()>{
         self.verify_owner()?;env.validate()?;
         if self.reap(name)?{return Err(STALE);}

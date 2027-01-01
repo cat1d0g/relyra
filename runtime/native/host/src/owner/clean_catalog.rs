@@ -103,7 +103,7 @@ pub(super) fn selected(path: &Path, home: &Path, protected: &Path, root: &StateR
         || path.parent().is_none()
         || home.starts_with(path)
         || path.canonicalize()?.as_os_str() != path.as_os_str()
-        || crate::state::overlap(path, root.path())?
+        || crate::state::overlap(path, root.private_path())?
         || crate::state::overlap(path, protected)?
     {
         return Err(Error::Project(

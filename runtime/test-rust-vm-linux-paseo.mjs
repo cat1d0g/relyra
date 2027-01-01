@@ -30,6 +30,7 @@ const plugin=join(dirname(fileURLToPath(import.meta.url)),"paseo-host-shell-requ
 for(const f of ["index.server.ts","index.client.tsx","paseo-plugin.json","server","shared","isolated-linux-daemon-guest.mjs"]){
  fs.cpSync(join(plugin,f),join(fixture,f),{recursive:true});
 }
+fs.copyFileSync(join(dirname(fileURLToPath(import.meta.url)),"guest/paseo/stage-pack.sh"),join(fixture,"stage-pack.sh"));
 for(const [file,name] of assets){fs.copyFileSync(file,join(home,"project",name));fs.chmodSync(join(home,"project",name),0o600);}
 let child,exit,success=false;
 console.log("fixture",base);
@@ -101,19 +102,22 @@ try {
  assert(/(^|\n)PORT_OK\r?\n/.test(out),"ordinary guest proposal port inaccessible");
  const path="/home/ubuntu/projects/project";
  const temp="/tmp/lyra-linux-paseo-proof";
+ const packageRoot=temp+"/package";
  const commands=[
   "mkdir -p "+temp+"/home "+temp+"/tmp",
   "cd "+temp,
   ...assets.map(([,name,hash])=>"printf '%s  %s\\n' '"+hash+"' '"+path+"/"+name+"' | sha256sum -c -"),
-  "tar --no-same-owner -xzf "+path+"/node-layer-arm64.tar.gz usr/local/bin/node",
-  "tar --no-same-owner -xzf "+path+"/paseo-arm64.tar.gz opt/paseo",
-  "mkdir -p opt/paseo/packages/server/dist/server/server/test-utils",
-  "cp "+path+"/official-fake-agent-client.js opt/paseo/packages/server/dist/server/server/test-utils/fake-agent-client.js",
+  "if sh "+path+"/adapter-proof/stage-pack.sh "+path+"/adapter-proof "+temp+"/invalid; then exit 1; else test ! -e "+temp+"/invalid; fi",
+  "sh "+path+"/adapter-proof/stage-pack.sh "+path+" "+packageRoot,
+  "if sh "+path+"/adapter-proof/stage-pack.sh "+path+" "+packageRoot+"; then exit 1; else test -x "+packageRoot+"/usr/local/bin/node; fi",
+  "mkdir -p "+packageRoot+"/opt/paseo/packages/server/dist/server/server/test-utils",
+  "cp "+path+"/official-fake-agent-client.js "+packageRoot+"/opt/paseo/packages/server/dist/server/server/test-utils/fake-agent-client.js",
   "cp -R "+path+"/adapter-proof plugin",
-  "./usr/local/bin/node --version",
-  "env HOME="+temp+"/home TMPDIR="+temp+"/tmp PATH="+temp+"/usr/local/bin:/usr/bin:/bin LYRA_RUST_HOST_SHELL_REQUESTS=1 LYRA_RUST_VM_SHELL_PROPOSALS=1 timeout 100s ./usr/local/bin/node "+temp+"/plugin/isolated-linux-daemon-guest.mjs "+temp+"/opt/paseo/node_modules "+temp+"/plugin "+path+" "+outcome
+  packageRoot+"/usr/local/bin/node --version",
+  "env HOME="+temp+"/home TMPDIR="+temp+"/tmp PATH="+packageRoot+"/usr/local/bin:/usr/bin:/bin LYRA_RUST_HOST_SHELL_REQUESTS=1 LYRA_RUST_VM_SHELL_PROPOSALS=1 timeout --foreground 100s "+packageRoot+"/usr/local/bin/node "+temp+"/plugin/isolated-linux-daemon-guest.mjs "+packageRoot+"/opt/paseo/node_modules "+temp+"/plugin "+path+" "+outcome
  ];
- const command=commands.join(" && ")+"; printf '\\nCLIENT_%s\\n' \"$?\"";
+ fs.writeFileSync(join(fixture,"stage-proof.sh"),commands.join(" && ")+"\n",{mode:0o600});
+ const command="sh "+path+"/adapter-proof/stage-proof.sh; printf '\\nCLIENT_%s\\n' \"$?\"";
  await put(command+"\n");
  const requestDeadline=Date.now()+180000;
  let seen,ids;

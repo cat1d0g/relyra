@@ -560,7 +560,7 @@ impl VmStore {
         allow_lab: bool,
     ) -> Result<Self> {
         state.verify()?;
-        protected.push(state.path().to_owned());
+        protected.push(state.private_path().to_owned());
         Ok(Self {
             state,
             home,

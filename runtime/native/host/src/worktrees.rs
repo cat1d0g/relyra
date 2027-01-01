@@ -658,7 +658,7 @@ pub(crate) mod ordinary {
             let share = Share::from_saved(matching.next().ok_or(Error::Invalid)?.clone())?;
             if matching.next().is_some()
                 || share.mode != "read-write"
-                || crate::state::overlap(&share.path, state.path())?
+                || crate::state::overlap(&share.path, state.private_path())?
             {
                 return Err(Error::Invalid);
             }

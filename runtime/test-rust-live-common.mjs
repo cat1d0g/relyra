@@ -34,19 +34,19 @@ try{
  async function read(){const r=await api("qemu-console-output",{name:first,terminal,cursor});cursor=r.cursor;out+=Buffer.from(r.output,"base64").toString();fs.writeFileSync(b+"/serial.log",out,{mode:0o600});}
  async function prompt(){const end=Date.now()+180000;while(Date.now()<end){await read();if(/ubuntu@[^\r\n]*[\$#]/.test(out))return;await delay(400);}assert.fail("guest login missing");}
  async function guest(cmd,label){await api("qemu-console-input",{name:first,terminal,text:`if ${cmd}; then printf '\\n${label}_%s\\n' OK; else printf '\\n${label}_%s\\n' FAIL; fi\n`});const end=Date.now()+20000;const pass=new RegExp(`(^|\\n)${label}_OK\\r?\\n`),fail=new RegExp(`(^|\\n)${label}_FAIL\\r?\\n`);while(Date.now()<end){await read();if(pass.test(out))return;if(fail.test(out))assert.fail(label+" failed");await delay(250);}assert.fail(label+" missing");}
- await prompt();await guest("mountpoint -q /home/ubuntu/projects/base && test \"$(cat /home/ubuntu/projects/base/proof)\" = 'base proof'","BASE");
+ await prompt();assert.equal((await api("catalog")).live_common_folders.ready,true);await guest("mountpoint -q /home/ubuntu/projects/base && test \"$(cat /home/ubuntu/projects/base/proof)\" = 'base proof'","BASE");
  await api("qemu-shell-proposal-view",{name:first,generation:binding.generation});
  const beforeTerminal=terminal;
  await api("project-common-add",{path:common,mode:"read-write"},403,{"X-Lyra-Owner":"wrong"});
  const added=await api("project-common-add",{path:common,mode:"read-write"});const keyCommon=added.common_folders[0].key;
- assert.equal(added.project_groups_synced,true);assert.equal((await api("qemu-console-open",{name:first})).terminal,beforeTerminal);
+ assert.equal(added.project_groups_synced,true);assert.equal(added.live_common_folders.ready,true);assert.equal(added.common_folders[0].live_removable,true);assert.equal((await api("qemu-console-open",{name:first})).terminal,beforeTerminal);
  const verify=async(expected)=>{const v=(await api("qemu-catalog")).vms;assert.equal(v.length,2);for(const row of v)assert.deepEqual(row.mounts.map(x=>x.key),expected);assert.equal(v.find(x=>x.name===second).state,"Stopped");};
  await verify([keyCommon,baseKey]);await api("qemu-shell-proposal-view",{name:first,generation:binding.generation},409);
  await api("project-group-toggle",{id:group,enabled:false},409);await api("project-common-mode",{key:keyCommon,mode:"read-only"},409);
  const p="'/home/ubuntu/common/Common Folder'";
  await guest(`mountpoint -q ${p} && test \"$(cat ${p}/proof)\" = 'common proof' && echo guest > ${p}/write && exec 8<${p}/proof && exec 9</home/ubuntu/projects/base/proof`,"ADDED");
  assert.equal(fs.readFileSync(common+"/write","utf8"),"guest\n");console.log("PASS common add mounted live, written, both VM records updated; old proposal denied");
- const removed=await api("project-common-remove",{key:keyCommon});assert.equal(removed.project_groups_synced,true);assert.deepEqual(removed.common_folders,[]);
+ const removed=await api("project-common-remove",{key:keyCommon});assert.equal(removed.project_groups_synced,true);assert.deepEqual(removed.common_folders,[]);assert.equal(removed.live_common_folders.ready,true);
  assert.equal((await api("qemu-console-open",{name:first})).terminal,beforeTerminal);await verify([baseKey]);
  await guest(`! mountpoint -q ${p} && ! cat <&8 >/dev/null 2>&1 && test \"$(cat <&9)\" = 'base proof' && test \"$(cat /home/ubuntu/projects/base/proof)\" = 'base proof'`,"REMOVED");
  assert.equal(fs.readFileSync(common+"/proof","utf8"),"common proof\n");assert.equal(fs.readFileSync(common+"/write","utf8"),"guest\n");

@@ -94,6 +94,15 @@ fn run() -> Result<()> {
     match command.as_str() {
         #[cfg(unix)]
         "build-distribution" => release_bundle::distribution::build_cli(args.collect())?,
+        #[cfg(target_os = "macos")]
+        "install-layout" => release_bundle::distribution::layout::install_cli(args.collect())?,
+        #[cfg(target_os = "macos")]
+        "release-update" => release_bundle::update::cli(args.collect())?,
+        #[cfg(unix)]
+        "guest-pack-build" | "guest-pack-verify" | "guest-base-prepare" | "guest-base-fetch" =>
+            release_bundle::guest_pack::cli(&command, args.collect())?,
+        #[cfg(unix)]
+        "guest-paseo-prepare" => release_bundle::paseo_pack::cli(args.collect())?,
         #[cfg(unix)]
         "build-bundle" => release_bundle::build_local_cli(args.collect())?,
         #[cfg(unix)]

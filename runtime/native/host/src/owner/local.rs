@@ -35,11 +35,13 @@ fn capabilities() -> Value {
         Path::new("/usr/bin/zenity")
     };
     json!({
-        "offline_vm": true, "project_catalog": true, "project_groups": true,
+        "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
         "folder_picker": picker.is_file(), "project_preview": true,
         "console_read": true, "console_input": true, "project_mounts": true, "skills": true, "stopped_worktrees": true,
         "approved_proxy": true, "persistent_vm_preferences": true, "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "network": false, "agent_tools": false, "dispatch_queue": true,
-        "local_ssh": Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file()
+        "local_ssh": Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
+        "paseo_first_boot": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
+        "paseo_package_stage": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file()
     })
 }
 struct ProxyRequest {
@@ -105,7 +107,7 @@ impl LocalOwner {
                     return Err(Error::UnsafeDirectory);
                 }
                 for other in [
-                    root,
+                    state.private_path(),
                     source,
                     protected,
                     assets.parent().ok_or(Error::Invalid)?,
@@ -138,6 +140,7 @@ impl LocalOwner {
         .into_iter()
         .flatten()
         {
+            if crate::state::overlap(trust, state.private_path())? { return Err(Error::UnsafeDirectory); }
             for project in crate::projects::Index::load(&state, home)?.projects {
                 if crate::state::overlap(Path::new(&project.root), trust)? {
                     return Err(Error::UnsafeDirectory);
@@ -195,6 +198,11 @@ impl LocalOwner {
     pub(crate) fn verify_project_access(&self) -> Result<()> {
         self.runtime.verify_pinned_projects()
     }
+    pub(crate) fn prepare_guest_base(&self, data: Value, permit: OwnerPermit) -> Result<crate::release_bundle::guest_pack::OwnerBasePlan> {
+        self.runtime.pool.verify_owner()?;
+        self.runtime.verify_pinned_projects()?;
+        crate::release_bundle::guest_pack::OwnerBasePlan::new(self.runtime.root.clone(), data, permit)
+    }
     pub(crate) fn bind_console(&mut self, gate: crate::desktop_authority::LocalGate) -> Result<()> {
         self.runtime.pool.bind_clean_console(gate)
     }
@@ -213,6 +221,7 @@ impl LocalOwner {
         if std::time::Instant::now()>=self.next_environment_poll{
             self.next_environment_poll=std::time::Instant::now()+std::time::Duration::from_secs(8);
             self.process_pending_environment()?;
+            self.process_pending_paseo()?;
         }
         Ok(())
     }
@@ -367,7 +376,8 @@ impl LocalOwner {
         self.runtime.pool.verify_owner()?;
         self.runtime.verify_pinned_projects()?;
         let path = selection.path();
-        if crate::state::overlap(path, &self.skills_bundle)?
+        if crate::state::overlap(path, self.runtime.root.private_path())?
+            || crate::state::overlap(path, &self.skills_bundle)?
             || self
                 .skills_trust
                 .as_ref()
@@ -468,7 +478,7 @@ impl LocalOwner {
             || [&self.runtime.protected, &self.skills_bundle]
                 .into_iter()
                 .map(Path::new)
-                .chain(std::iter::once(self.runtime.root.path()))
+                .chain(std::iter::once(self.runtime.root.private_path()))
                 .chain(
                     [
                         &self.skills_trust,
@@ -537,7 +547,7 @@ impl LocalOwner {
             || [&self.runtime.protected, &self.skills_bundle]
                 .into_iter()
                 .map(Path::new)
-                .chain(std::iter::once(self.runtime.root.path()))
+                .chain(std::iter::once(self.runtime.root.private_path()))
                 .chain(
                     [
                         &self.skills_trust,
@@ -567,9 +577,36 @@ impl LocalOwner {
     pub(crate) fn operation(&mut self, mut data: Value, permit: OwnerPermit) -> Result<Value> {
         self.tick()?;
         let operation=data["operation"].as_str().ok_or(Error::Invalid)?.to_owned(); let op=operation.as_str();
+        // Explicit authenticated owner lane only. No live update execution or key access.
+        if op=="release-update-status" || op=="release-auto-configure" {
+            let setting=op=="release-auto-configure";
+            if data["name"]!="" || data.as_object().is_none_or(|o|o.len()!=if setting{3}else{2}) ||
+                (setting && !data["enabled"].is_boolean()) {return Err(Error::Invalid);}
+            self.runtime.pool.verify_owner()?;
+            #[cfg(target_os="macos")]
+            {
+                let layout=self.runtime.root.update_layout()?;
+                if let Some(layout)=layout {
+                    return if setting {
+                        crate::release_bundle::update::owner_configure(layout,data["enabled"].as_bool().ok_or(Error::Invalid)?)
+                    } else {
+                        Ok(crate::release_bundle::update::owner_status(layout).unwrap_or_else(|_|json!({"state":"unavailable"})))
+                    };
+                }
+            }
+            if setting {return Err(UNSUPPORTED);}
+            return Ok(json!({"state":"unsupported"}));
+        }
         if matches!(op,"qemu-resource-save"|"qemu-network-save"|"qemu-filter-save"|"qemu-environment-save"){let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();return self.save_preferences(&name,data,&permit);}
         if op.starts_with("project-group")||op.starts_with("project-folder-")||op.starts_with("project-common-")||op.starts_with("project-working-")||op.starts_with("project-git-"){return self.group_operation(data,permit);}
         if matches!(op,"add"|"remove"|"share-project"|"qemu-configure-shares") && self.group_active()?{return Err(Error::Project("Управление общим доступом перенесено в Проекты"));}
+        let paseo_first_boot=if matches!(op,"qemu-create"|"qemu-create-configured") {
+            match data.as_object_mut().ok_or(Error::Invalid)?.remove("paseo_first_boot"){
+                None|Some(Value::Bool(false))=>false,
+                Some(Value::Bool(true)) if capabilities()["paseo_first_boot"]==true=>true,
+                _=>return Err(Error::Invalid),
+            }
+        }else{false};
         if op=="qemu-create-configured"{
             let env:vm_preferences::Environment=serde_json::from_value(data.as_object_mut().ok_or(Error::Invalid)?.remove("environment").ok_or(Error::Invalid)?).map_err(|_|Error::Invalid)?;
             env.validate()?;
@@ -577,14 +614,25 @@ impl LocalOwner {
             let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();
             data["operation"]=json!("qemu-create");
             self.group_create_vm(&mut data)?;
+            if paseo_first_boot{self.check_initial_paseo(&data)?;}
             match clean_catalog::execute(&mut self.runtime,data,permit)?{
                 Reply::Vms=>{},
                 _=>return Err(Error::Invalid),
             }
             self.stage_initial_environment(&name,env).map_err(|_|Error::State("VM создана, но не удалось сохранить окружение. Откройте настройки VM."))?;
+            if paseo_first_boot{self.stage_initial_paseo(&name).map_err(|_|Error::State("VM created, but Paseo first-boot intent was not saved"))?;}
             return self.catalog(false);
         }
-        if op=="qemu-create"{self.group_create_vm(&mut data)?;}
+        if op=="qemu-create"{
+            self.group_create_vm(&mut data)?;
+            if paseo_first_boot {
+                self.check_initial_paseo(&data)?;
+                let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();
+                match clean_catalog::execute(&mut self.runtime,data,permit)?{Reply::Vms=>{},_=>return Err(Error::Invalid)}
+                self.stage_initial_paseo(&name).map_err(|_|Error::State("VM created, but Paseo first-boot intent was not saved"))?;
+                return self.catalog(false);
+            }
+        }
         if matches!(op,"paseo-approval-issue"|"paseo-approval-revoke"){return self.paseo_pair_owner(data,permit);}
         if op.starts_with("host-command-") {
             return self.command_operation(data, permit);
@@ -692,6 +740,15 @@ impl LocalOwner {
             let after=filter.apply_with_mounts(&before,&self.runtime.home,&hostname,&mounts);
             return Ok(json!({"before":before,"after":after}));
         }
+        if op=="qemu-paseo-stage" {
+            if capabilities()["paseo_package_stage"]!=true{return Err(UNSUPPORTED);}
+            if !shape(&["operation","name","terminal"]){return Err(Error::Invalid)}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            let terminal=data["terminal"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            if !self.paseo_manual_allowed(name)?{return Err(Error::Project("Paseo first-boot intent is already bound to this VM"));}
+            return self.runtime.pool.clean_stage_paseo(name,terminal);
+        }
         if op=="qemu-network-check"{
             if !shape(&["operation","name"]){return Err(Error::Invalid)}
             let name=data["name"].as_str().ok_or(Error::Invalid)?;
@@ -719,6 +776,7 @@ impl LocalOwner {
                     let route=self.saved_route(name)?;
                     self.apply_pending_resources(name,&permit)?;
                     let selection=super::vm_shell_proposal::binding::Selection::new(project,permit)?;
+                    self.begin_paseo_boot(name,false)?;
                     if let Some(route)=route{self.runtime.pool.clean_proxy_proposal_start(name,route,selection)?;}else{self.runtime.pool.clean_proposal_start(name,selection)?;}
                     self.arm_pending_environment(name)?;
                     return self.catalog(false);
@@ -819,6 +877,7 @@ impl LocalOwner {
                 || !req.record.same(&record) || req.proposal.is_some()!=combined {
                 return Err(INCOMPATIBLE);
             }
+            self.begin_paseo_boot(name,false)?;
             if let Some(reviewed)=req.proposal {
                 let selection=Selection::from_review(reviewed,permit);
                 self.runtime.pool.clean_proxy_proposal_start(name,req.route,selection)?;
@@ -845,10 +904,14 @@ impl LocalOwner {
                 self.runtime.verify_pinned_projects()?;
                 self.group_check_start(name)?;
             }
+            let mut paseo_armed=false;
             if action==VmAction::Stop{
+                self.cancel_waiting_paseo(name)?;
                 self.runtime.pool.clean_lifecycle(name,action,None)?;
             }else{
                 let route=self.saved_route(name)?;
+                if action==VmAction::Restart{self.cancel_waiting_paseo(name)?;}
+                paseo_armed=self.begin_paseo_boot(name,action==VmAction::Start && route.is_none())?;
                 if action==VmAction::Restart && self.has_pending_resources(name)?{
                     // Graceful stop must succeed; no second QEMU on uncertainty.
                     self.runtime.pool.clean_lifecycle(name,VmAction::Stop,None)?;
@@ -861,7 +924,7 @@ impl LocalOwner {
                     self.runtime.pool.clean_lifecycle(name,action,route)?;
                 }
             }
-            if action!=VmAction::Stop{self.arm_pending_environment(name)?;}
+            if action!=VmAction::Stop{self.finish_paseo_boot(name,paseo_armed)?;self.arm_pending_environment(name)?;}
             return self.catalog(false);
         }
         if op == "qemu-local-ssh" {

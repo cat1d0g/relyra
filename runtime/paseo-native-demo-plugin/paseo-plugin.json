@@ -1,1 +1,1 @@
-{"id":"lyra-native-demo","name":"Lyra Native UI Demo","description":"Optional visual demo only; no command or host approval access.","requirements":{"paseo":">=0.22.3"}}
+{"id":"lyra-native-demo","name":"relyra Native UI Demo","description":"Optional visual demo only; no command or host approval access.","requirements":{"paseo":">=0.22.3"}}

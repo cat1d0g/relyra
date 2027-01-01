@@ -1,1 +1,1 @@
-{"id":"lyra-rust-host-shell-request","name":"Lyra Host Shell Request","description":"Draft a non-executing Host Shell request for explicit Runtime owner review.","requirements":{"paseo":">=0.22.4"}}
+{"id":"lyra-rust-host-shell-request","name":"relyra Host Shell Request","description":"Draft a non-executing Host Shell request for explicit Runtime owner review.","requirements":{"paseo":">=0.22.4"}}

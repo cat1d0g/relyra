@@ -18,6 +18,7 @@ mod registry;
 pub(in crate::qmp_registry) use registry::LaunchSsh;
 mod process;
 mod locale_packages;
+mod paseo_packages;
 mod query;
 pub(in crate::qmp_registry) use identity::Identity;
 pub(in crate::qmp_registry) use jobs::Job;
@@ -64,6 +65,9 @@ impl CleanSsh {
             identity,
             fingerprint,
         })
+    }
+    pub(crate) fn stage_paseo(&self,state:&Arc<StateRoot>)->Result<()> {
+        paseo_packages::stage(self,state)
     }
     pub(crate) fn check(&self) -> Result<()> {
         self.identity.check()

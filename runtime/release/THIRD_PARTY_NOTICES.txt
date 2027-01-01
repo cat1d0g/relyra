@@ -1,0 +1,468 @@
+THIRD-PARTY LICENSING NOTICES FOR relyra 0.1.0 (macOS ARM64)
+===========================================================
+
+This index accompanies the signed binary distribution relyra-macos-aarch64.zip.
+Keep the complete THIRD_PARTY_NOTICES.zip alongside the binary distribution.
+The ZIP contains the original license/notice files listed below. No license
+for relyra itself is granted by this document; third-party terms apply to
+their respective components. The app binary also includes its xterm licenses
+inside the sealed bundle.
+
+Scope: exact resolved Cargo dependency trees (normal/build/dev and proc-macro
+edges conservatively included) for the shipped Rust host and Linux guest
+relay, as resolved from the checked-in lockfiles on their build targets.
+Platform-specific dependencies unresolved for those targets are excluded.
+The official Ubuntu image and separate Paseo / Node guest packages are NOT
+in this release; their respective licensing notices remain separate.
+
+Rust 1.98.1 (rustc 48a229ceaefd4985c50990b14116b6d856af0985, LLVM 22.1.8):
+  https://github.com/rust-lang/rust/tree/1.98.1
+  Official installed toolchain COPYRIGHT-library.html and all accompanying
+  license texts from the Rust toolchain, plus compiler-builtins and libm
+  notice files from rust-src.
+
+Static guest runtime:
+  musl libc 1.2.5: exact COPYRIGHT from official versioned archive
+  https://musl.libc.org/releases/musl-1.2.5.tar.gz
+  LLVM libunwind: exact LICENSE.TXT from official versioned release
+  https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-22.1.8/libunwind/LICENSE.TXT
+
+Web terminal:
+  xterm and addon-fit: exact vendor license texts from runtime/ui/vendor.
+
+Cargo components and original notice paths:
+adler2 2.0.1 | 0BSD OR MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/adler2/2.0.1
+  crates/adler2-2.0.1/LICENSE-0BSD
+  crates/adler2-2.0.1/LICENSE-APACHE
+  crates/adler2-2.0.1/LICENSE-MIT
+
+atomic-waker 1.1.2 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/atomic-waker/1.1.2
+  crates/atomic-waker-1.1.2/LICENSE-APACHE
+  crates/atomic-waker-1.1.2/LICENSE-MIT
+  crates/atomic-waker-1.1.2/LICENSE-THIRD-PARTY
+
+bitflags 2.13.2 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/bitflags/2.13.2
+  crates/bitflags-2.13.2/LICENSE-APACHE
+  crates/bitflags-2.13.2/LICENSE-MIT
+
+block-buffer 0.10.4 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/block-buffer/0.10.4
+  crates/block-buffer-0.10.4/LICENSE-APACHE
+  crates/block-buffer-0.10.4/LICENSE-MIT
+
+bytes 1.12.1 | MIT | macOS ARM64 host
+  https://crates.io/crates/bytes/1.12.1
+  crates/bytes-1.12.1/LICENSE
+
+cfg-if 1.0.5 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/cfg-if/1.0.5
+  crates/cfg-if-1.0.5/LICENSE-APACHE
+  crates/cfg-if-1.0.5/LICENSE-MIT
+
+cfg_aliases 0.2.2 | MIT | macOS ARM64 host
+  https://crates.io/crates/cfg_aliases/0.2.2
+  crates/cfg_aliases-0.2.2/LICENSE
+  crates/cfg_aliases-0.2.2/NOTICES.md
+
+constant_time_eq 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/constant_time_eq/0.6.2
+  crates/constant_time_eq-0.6.2/LICENSE-APACHE
+  crates/constant_time_eq-0.6.2/LICENSE-CC0
+  crates/constant_time_eq-0.6.2/LICENSE-MIT0
+
+cpufeatures 0.2.17 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/cpufeatures/0.2.17
+  crates/cpufeatures-0.2.17/LICENSE-APACHE
+  crates/cpufeatures-0.2.17/LICENSE-MIT
+
+crc32fast 1.5.6 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/crc32fast/1.5.6
+  crates/crc32fast-1.5.6/LICENSE-APACHE
+  crates/crc32fast-1.5.6/LICENSE-MIT
+
+crypto-common 0.1.6 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/crypto-common/0.1.6
+  crates/crypto-common-0.1.6/LICENSE-APACHE
+  crates/crypto-common-0.1.6/LICENSE-MIT
+
+digest 0.10.7 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/digest/0.10.7
+  crates/digest-0.10.7/LICENSE-APACHE
+  crates/digest-0.10.7/LICENSE-MIT
+
+equivalent 1.0.3 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/equivalent/1.0.3
+  crates/equivalent-1.0.3/LICENSE-APACHE
+  crates/equivalent-1.0.3/LICENSE-MIT
+
+errno 0.3.15 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/errno/0.3.15
+  crates/errno-0.3.15/LICENSE-APACHE
+  crates/errno-0.3.15/LICENSE-MIT
+
+flate2 1.1.11 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/flate2/1.1.11
+  crates/flate2-1.1.11/LICENSE-APACHE
+  crates/flate2-1.1.11/LICENSE-MIT
+
+futures-core 0.3.34 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/futures-core/0.3.34
+  crates/futures-core-0.3.34/LICENSE-APACHE
+  crates/futures-core-0.3.34/LICENSE-MIT
+
+generic-array 0.14.7 | MIT | macOS ARM64 host
+  https://crates.io/crates/generic-array/0.14.7
+  crates/generic-array-0.14.7/LICENSE
+
+getrandom 0.2.17 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/getrandom/0.2.17
+  crates/getrandom-0.2.17/LICENSE-APACHE
+  crates/getrandom-0.2.17/LICENSE-MIT
+
+getrandom 0.4.4 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/getrandom/0.4.4
+  crates/getrandom-0.4.4/LICENSE-APACHE
+  crates/getrandom-0.4.4/LICENSE-MIT
+
+hashbrown 0.17.2 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/hashbrown/0.17.2
+  crates/hashbrown-0.17.2/LICENSE-APACHE
+  crates/hashbrown-0.17.2/LICENSE-MIT
+
+http 1.6.0 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/http/1.6.0
+  crates/http-1.6.0/LICENSE-APACHE
+  crates/http-1.6.0/LICENSE-MIT
+
+http-body 1.1.0 | MIT | macOS ARM64 host
+  https://crates.io/crates/http-body/1.1.0
+  crates/http-body-1.1.0/LICENSE
+
+http-body-util 0.1.5 | MIT | macOS ARM64 host
+  https://crates.io/crates/http-body-util/0.1.5
+  crates/http-body-util-0.1.5/LICENSE
+
+httparse 1.10.1 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/httparse/1.10.1
+  crates/httparse-1.10.1/LICENSE-APACHE
+  crates/httparse-1.10.1/LICENSE-MIT
+
+httpdate 1.0.3 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/httpdate/1.0.3
+  crates/httpdate-1.0.3/LICENSE-APACHE
+  crates/httpdate-1.0.3/LICENSE-MIT
+
+hyper 1.13.0 | MIT | macOS ARM64 host
+  https://crates.io/crates/hyper/1.13.0
+  crates/hyper-1.13.0/LICENSE
+
+hyper-util 0.1.21 | MIT | macOS ARM64 host
+  https://crates.io/crates/hyper-util/0.1.21
+  crates/hyper-util-0.1.21/LICENSE
+
+indexmap 2.14.2 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/indexmap/2.14.2
+  crates/indexmap-2.14.2/LICENSE-APACHE
+  crates/indexmap-2.14.2/LICENSE-MIT
+
+itoa 1.0.19 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/itoa/1.0.19
+  crates/itoa-1.0.19/LICENSE-APACHE
+  crates/itoa-1.0.19/LICENSE-MIT
+
+libc 0.2.191 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/libc/0.2.191
+  crates/libc-0.2.191/LICENSE-APACHE
+  crates/libc-0.2.191/LICENSE-MIT
+
+memchr 2.8.3 | Unlicense OR MIT | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/memchr/2.8.3
+  crates/memchr-2.8.3/COPYING
+  crates/memchr-2.8.3/LICENSE-MIT
+  crates/memchr-2.8.3/UNLICENSE
+
+miniz_oxide 0.9.1 | MIT OR Zlib OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/miniz_oxide/0.9.1
+  crates/miniz_oxide-0.9.1/LICENSE
+  crates/miniz_oxide-0.9.1/LICENSE-APACHE.md
+  crates/miniz_oxide-0.9.1/LICENSE-MIT.md
+  crates/miniz_oxide-0.9.1/LICENSE-ZLIB.md
+
+mio 1.2.5 | MIT | macOS ARM64 host
+  https://crates.io/crates/mio/1.2.5
+  crates/mio-1.2.5/LICENSE
+
+nix 0.32.0 | MIT | macOS ARM64 host
+  https://crates.io/crates/nix/0.32.0
+  crates/nix-0.32.0/LICENSE
+
+pin-project-lite 0.2.18 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/pin-project-lite/0.2.18
+  crates/pin-project-lite-0.2.18/LICENSE-APACHE
+  crates/pin-project-lite-0.2.18/LICENSE-MIT
+
+proc-macro2 1.0.107 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/proc-macro2/1.0.107
+  crates/proc-macro2-1.0.107/LICENSE-APACHE
+  crates/proc-macro2-1.0.107/LICENSE-MIT
+
+quote 1.0.47 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/quote/1.0.47
+  crates/quote-1.0.47/LICENSE-APACHE
+  crates/quote-1.0.47/LICENSE-MIT
+
+rustversion 1.0.23 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/rustversion/1.0.23
+  crates/rustversion-1.0.23/LICENSE-APACHE
+  crates/rustversion-1.0.23/LICENSE-MIT
+
+serde 1.0.229 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/serde/1.0.229
+  crates/serde-1.0.229/LICENSE-APACHE
+  crates/serde-1.0.229/LICENSE-MIT
+
+serde_core 1.0.229 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/serde_core/1.0.229
+  crates/serde_core-1.0.229/LICENSE-APACHE
+  crates/serde_core-1.0.229/LICENSE-MIT
+
+serde_derive 1.0.229 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/serde_derive/1.0.229
+  crates/serde_derive-1.0.229/LICENSE-APACHE
+  crates/serde_derive-1.0.229/LICENSE-MIT
+
+serde_json 1.0.151 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/serde_json/1.0.151
+  crates/serde_json-1.0.151/LICENSE-APACHE
+  crates/serde_json-1.0.151/LICENSE-MIT
+
+serde_json 1.0.154 | MIT OR Apache-2.0 | Linux ARM64 musl guest
+  https://crates.io/crates/serde_json/1.0.154
+  crates/serde_json-1.0.154/LICENSE-APACHE
+  crates/serde_json-1.0.154/LICENSE-MIT
+
+sha2 0.10.9 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/sha2/0.10.9
+  crates/sha2-0.10.9/LICENSE-APACHE
+  crates/sha2-0.10.9/LICENSE-MIT
+
+signal-hook-registry 1.4.8 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/signal-hook-registry/1.4.8
+  crates/signal-hook-registry-1.4.8/LICENSE-APACHE
+  crates/signal-hook-registry-1.4.8/LICENSE-MIT
+
+simd-adler32 0.3.10 | MIT | macOS ARM64 host
+  https://crates.io/crates/simd-adler32/0.3.10
+  crates/simd-adler32-0.3.10/LICENSE.md
+
+smallvec 1.16.6 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/smallvec/1.16.6
+  crates/smallvec-1.16.6/LICENSE-APACHE
+  crates/smallvec-1.16.6/LICENSE-MIT
+
+socket2 0.6.5 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/socket2/0.6.5
+  crates/socket2-0.6.5/LICENSE-APACHE
+  crates/socket2-0.6.5/LICENSE-MIT
+
+subtle 2.6.1 | BSD-3-Clause | macOS ARM64 host
+  https://crates.io/crates/subtle/2.6.1
+  crates/subtle-2.6.1/LICENSE
+
+syn 2.0.119 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/syn/2.0.119
+  crates/syn-2.0.119/LICENSE-APACHE
+  crates/syn-2.0.119/LICENSE-MIT
+
+syn 3.0.10 | MIT OR Apache-2.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/syn/3.0.10
+  crates/syn-3.0.10/LICENSE-APACHE
+  crates/syn-3.0.10/LICENSE-MIT
+
+tokio 1.54.1 | MIT | macOS ARM64 host
+  https://crates.io/crates/tokio/1.54.1
+  crates/tokio-1.54.1/LICENSE
+
+tokio-macros 2.7.2 | MIT | macOS ARM64 host
+  https://crates.io/crates/tokio-macros/2.7.2
+  crates/tokio-macros-2.7.2/LICENSE
+
+typed-path 0.13.0 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/typed-path/0.13.0
+  crates/typed-path-0.13.0/LICENSE-APACHE
+  crates/typed-path-0.13.0/LICENSE-MIT
+
+typenum 1.19.0 | MIT OR Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/typenum/1.19.0
+  crates/typenum-1.19.0/LICENSE
+  crates/typenum-1.19.0/LICENSE-APACHE
+  crates/typenum-1.19.0/LICENSE-MIT
+
+unicode-ident 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/unicode-ident/1.0.27
+  crates/unicode-ident-1.0.27/LICENSE-APACHE
+  crates/unicode-ident-1.0.27/LICENSE-MIT
+  crates/unicode-ident-1.0.27/LICENSE-UNICODE
+
+version_check 0.9.5 | MIT/Apache-2.0 | macOS ARM64 host
+  https://crates.io/crates/version_check/0.9.5
+  crates/version_check-0.9.5/LICENSE-APACHE
+  crates/version_check-0.9.5/LICENSE-MIT
+
+zeroize 1.9.2 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/zeroize/1.9.2
+  crates/zeroize-1.9.2/LICENSE-APACHE
+  crates/zeroize-1.9.2/LICENSE-MIT
+
+zeroize_derive 1.5.0 | Apache-2.0 OR MIT | macOS ARM64 host
+  https://crates.io/crates/zeroize_derive/1.5.0
+  crates/zeroize_derive-1.5.0/LICENSE-APACHE
+  crates/zeroize_derive-1.5.0/LICENSE-MIT
+
+zip 9.10.1 | MIT | macOS ARM64 host
+  https://crates.io/crates/zip/9.10.1
+  crates/zip-9.10.1/LICENSE
+
+zmij 1.0.23 | MIT | Linux ARM64 musl guest, macOS ARM64 host
+  https://crates.io/crates/zmij/1.0.23
+  crates/zmij-1.0.23/LICENSE-MIT
+
+NOTICE ASSET FILE CHECKSUMS (SHA-256)
+861399f8c21c042b110517e76dc6b63a2b334276c8cf17412fc3c8908ca8dc17  crates/adler2-2.0.1/LICENSE-0BSD
+8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb  crates/adler2-2.0.1/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/adler2-2.0.1/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/atomic-waker-1.1.2/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/atomic-waker-1.1.2/LICENSE-MIT
+6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5  crates/atomic-waker-1.1.2/LICENSE-THIRD-PARTY
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/bitflags-2.13.2/LICENSE-APACHE
+6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb  crates/bitflags-2.13.2/LICENSE-MIT
+a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5  crates/block-buffer-0.10.4/LICENSE-APACHE
+d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef  crates/block-buffer-0.10.4/LICENSE-MIT
+45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42  crates/bytes-1.12.1/LICENSE
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/cfg-if-1.0.5/LICENSE-APACHE
+378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397  crates/cfg-if-1.0.5/LICENSE-MIT
+31b94860253d8ec7b4529f51901044d3b459d6292d996504a36b1bae3a36a812  crates/cfg_aliases-0.2.2/LICENSE
+1e2b7ade3fb228130408b9990cae6a7618eb314c75aa0b164bfe485d9d9756ee  crates/cfg_aliases-0.2.2/NOTICES.md
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/constant_time_eq-0.6.2/LICENSE-APACHE
+a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499  crates/constant_time_eq-0.6.2/LICENSE-CC0
+9a3aeb3f63659c4c6302d315e1d98784d1e8559858a47ff9562e091bb922d28d  crates/constant_time_eq-0.6.2/LICENSE-MIT0
+a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5  crates/cpufeatures-0.2.17/LICENSE-APACHE
+ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985  crates/cpufeatures-0.2.17/LICENSE-MIT
+c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08  crates/crc32fast-1.5.6/LICENSE-APACHE
+61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf  crates/crc32fast-1.5.6/LICENSE-MIT
+a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5  crates/crypto-common-0.1.6/LICENSE-APACHE
+3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897  crates/crypto-common-0.1.6/LICENSE-MIT
+a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5  crates/digest-0.10.7/LICENSE-APACHE
+9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba  crates/digest-0.10.7/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/equivalent-1.0.3/LICENSE-APACHE
+7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349  crates/equivalent-1.0.3/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/errno-0.3.15/LICENSE-APACHE
+8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2  crates/errno-0.3.15/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/flate2-1.1.11/LICENSE-APACHE
+025436edff4cfcdde17a5811fdea78892d8482efd1abdec5a17872d07a4f2112  crates/flate2-1.1.11/LICENSE-MIT
+275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427  crates/futures-core-0.3.34/LICENSE-APACHE
+6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd  crates/futures-core-0.3.34/LICENSE-MIT
+c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583  crates/generic-array-0.14.7/LICENSE
+aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf  crates/getrandom-0.2.17/LICENSE-APACHE
+42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737  crates/getrandom-0.2.17/LICENSE-MIT
+aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf  crates/getrandom-0.4.4/LICENSE-APACHE
+523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b  crates/getrandom-0.4.4/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/hashbrown-0.17.2/LICENSE-APACHE
+ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2  crates/hashbrown-0.17.2/LICENSE-MIT
+8bb1b50b0e5c9399ae33bd35fab2769010fa6c14e8860c729a52295d84896b7a  crates/http-1.6.0/LICENSE-APACHE
+dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff  crates/http-1.6.0/LICENSE-MIT
+248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab  crates/http-body-1.1.0/LICENSE
+248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab  crates/http-body-util-0.1.5/LICENSE
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/httparse-1.10.1/LICENSE-APACHE
+391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3  crates/httparse-1.10.1/LICENSE-MIT
+4d10fe5f3aa176b05b229a248866bad70b834c173f1252a814ff4748d8a13837  crates/httpdate-1.0.3/LICENSE-APACHE
+934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc  crates/httpdate-1.0.3/LICENSE-MIT
+2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89  crates/hyper-1.13.0/LICENSE
+9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1  crates/hyper-util-0.1.21/LICENSE
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/indexmap-2.14.2/LICENSE-APACHE
+ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055  crates/indexmap-2.14.2/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/itoa-1.0.19/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/itoa-1.0.19/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/libc-0.2.191/LICENSE-APACHE
+123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e  crates/libc-0.2.191/LICENSE-MIT
+01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f  crates/memchr-2.8.3/COPYING
+0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f  crates/memchr-2.8.3/LICENSE-MIT
+7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c  crates/memchr-2.8.3/UNLICENSE
+4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b  crates/miniz_oxide-0.9.1/LICENSE
+0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  crates/miniz_oxide-0.9.1/LICENSE-APACHE.md
+799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d  crates/miniz_oxide-0.9.1/LICENSE-MIT.md
+0a54e647fe54104658b5e563c04c6f9edf251710e47bce692e0bd990a4ddaa39  crates/miniz_oxide-0.9.1/LICENSE-ZLIB.md
+07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b  crates/mio-1.2.5/LICENSE
+66e3ee1fa7f909ad3c612d556f2a0cdabcd809ad6e66f3b0605015ac64841b70  crates/nix-0.32.0/LICENSE
+0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  crates/pin-project-lite-0.2.18/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/pin-project-lite-0.2.18/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/proc-macro2-1.0.107/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/proc-macro2-1.0.107/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/quote-1.0.47/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/quote-1.0.47/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/rustversion-1.0.23/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/rustversion-1.0.23/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/serde-1.0.229/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/serde-1.0.229/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/serde_core-1.0.229/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/serde_core-1.0.229/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/serde_derive-1.0.229/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/serde_derive-1.0.229/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/serde_json-1.0.151/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/serde_json-1.0.151/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/serde_json-1.0.154/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/serde_json-1.0.154/LICENSE-MIT
+a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5  crates/sha2-0.10.9/LICENSE-APACHE
+b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1  crates/sha2-0.10.9/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/signal-hook-registry-1.4.8/LICENSE-APACHE
+503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c  crates/signal-hook-registry-1.4.8/LICENSE-MIT
+42a35170233e83e18856792e748de4c1ce4a63b2afce9a370c89ef3fe23f9f2d  crates/simd-adler32-0.3.10/LICENSE.md
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/smallvec-1.16.6/LICENSE-APACHE
+0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9  crates/smallvec-1.16.6/LICENSE-MIT
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/socket2-0.6.5/LICENSE-APACHE
+378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397  crates/socket2-0.6.5/LICENSE-MIT
+d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b  crates/subtle-2.6.1/LICENSE
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/syn-2.0.119/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/syn-2.0.119/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/syn-3.0.10/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/syn-3.0.10/LICENSE-MIT
+253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552  crates/tokio-1.54.1/LICENSE
+0b83dc40cba89b9922bb84b0a9c7d2768ce37c1d7e138b7424fd4549915778c9  crates/tokio-macros-2.7.2/LICENSE
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/typed-path-0.13.0/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/typed-path-0.13.0/LICENSE-MIT
+db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a  crates/typenum-1.19.0/LICENSE
+516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406  crates/typenum-1.19.0/LICENSE-APACHE
+a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f  crates/typenum-1.19.0/LICENSE-MIT
+62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a  crates/unicode-ident-1.0.27/LICENSE-APACHE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/unicode-ident-1.0.27/LICENSE-MIT
+f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1  crates/unicode-ident-1.0.27/LICENSE-UNICODE
+a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2  crates/version_check-0.9.5/LICENSE-APACHE
+b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e  crates/version_check-0.9.5/LICENSE-MIT
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  crates/zeroize-1.9.2/LICENSE-APACHE
+8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b  crates/zeroize-1.9.2/LICENSE-MIT
+cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  crates/zeroize_derive-1.5.0/LICENSE-APACHE
+b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0  crates/zeroize_derive-1.5.0/LICENSE-MIT
+58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79  crates/zip-9.10.1/LICENSE
+23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3  crates/zmij-1.0.23/LICENSE-MIT
+b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d  llvm-libunwind-22.1.8/LICENSE.TXT
+f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af  musl-1.2.5/COPYRIGHT
+68129500b616d5838629e68f55ff3aed5e096dacf60ce9eb41bbe599a563afa6  rust-1.98.1/COPYRIGHT-library.html
+ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b  rust-1.98.1/compiler-builtins/LICENSE.txt
+3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7  rust-1.98.1/compiler-builtins/libm/LICENSE.txt
+074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff  rust-1.98.1/licenses/Apache-2.0.txt
+f32fb3b417a194167cfad068223fc975ba96c5960513a10f66a3c28720aec1df  rust-1.98.1/licenses/BSD-2-Clause.txt
+23ee78c8bae49cf08ea2f0c84945c66b987ebe4520881fb51b3dad4fb43d07c2  rust-1.98.1/licenses/CC-BY-SA-4.0.txt
+a3966c9410ef94a1efbfa9ec04e9c1994026a70623fbf0885ce36737bfba3b54  rust-1.98.1/licenses/GCC-exception-3.1.txt
+54b212ba1f97f6948fa5486239ab505dd820b02e50cbfd296b4062c8609a70af  rust-1.98.1/licenses/GPL-2.0-only.txt
+05315fce6c35f79b8a35454828995fa26336f235895ac64557abc028f4ffcea2  rust-1.98.1/licenses/GPL-3.0-or-later.txt
+0ff61769b238634e042ab759dddfd104a8e69d091e3600ae3410e401a6164381  rust-1.98.1/licenses/ISC.txt
+e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e  rust-1.98.1/licenses/LLVM-exception.txt
+b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0  rust-1.98.1/licenses/MIT.txt
+39cb0234065c92b9e6cee3830cbb52b1aa289aa8fe9ba2e66730fec5cf05c630  rust-1.98.1/licenses/NCSA.txt
+8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd  rust-1.98.1/licenses/OFL-1.1.txt
+f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443  rust-1.98.1/licenses/Unicode-3.0.txt
+e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  xterm/addon-fit.LICENSE
+b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  xterm/xterm.LICENSE

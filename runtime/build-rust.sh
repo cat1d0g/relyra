@@ -20,6 +20,28 @@ linker="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p'
 test -x "$linker"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$linker"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$linker"
+# Public releases must not embed the build machine's personal paths. Use
+# Cargo's unit-separated flags so absolute source paths may contain spaces.
+separator=$(printf '\037')
+encoded=${CARGO_ENCODED_RUSTFLAGS:-}
+if [ -z "$encoded" ] && [ -n "${RUSTFLAGS:-}" ]; then
+  # Cargo's unencoded RUSTFLAGS uses whitespace-separated arguments.
+  set -f
+  for flag in $RUSTFLAGS; do
+    encoded="${encoded}${encoded:+$separator}$flag"
+  done
+  set +f
+fi
+remap() {
+  [ -n "$1" ] && [ "$1" != / ] || return 0
+  encoded="${encoded}${encoded:+$separator}--remap-path-prefix=$1=$2"
+}
+remap "${HOME:-}" /relyra-build/home
+remap "${CARGO_HOME:-${HOME:-}/.cargo}" /relyra-build/cargo
+remap "${RUSTUP_HOME:-${HOME:-}/.rustup}" /relyra-build/rustup
+remap "$(pwd -P)" /relyra-build/runtime
+remap "$CARGO_TARGET_DIR" /relyra-build/target
+export CARGO_ENCODED_RUSTFLAGS="$encoded"
 cargo build --manifest-path guest/relay/Cargo.toml --release --target "$target" --locked --offline
 cargo build --manifest-path native/host/Cargo.toml --release --locked --offline
 stage=$(mktemp -d "$CARGO_TARGET_DIR/runtime.XXXXXXXX")

@@ -45,9 +45,13 @@ pub(crate) fn launch(args: Vec<OsString>) -> Result<()> {
     if crate::state::overlap(&protected, &bundle)? {
         return Err(Error::Invalid);
     }
-    let package = plain_package(&bundle, pin)?;
     let fresh = local_scope::preflight(&root)?;
     let mut guard = SupervisorLock::lock(&root)?;
+    let package = plain_package(&bundle, pin)?;
+    #[cfg(target_os = "macos")]
+    if let Some(layout) = crate::release_bundle::distribution::layout::LayoutScope::detect(&root, &bundle)? {
+        crate::release_bundle::update::verify_launch(&layout, pin)?;
+    }
     match super::metadata_at(&guard.dir, super::MARKER) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) => {
@@ -119,6 +123,8 @@ pub(crate) fn validate_current(
     scope.check_roster(false)?;
     let pin = std::env::var(PIN).map_err(|_| Error::Invalid)?;
     let package = plain_package(assets.parent().ok_or(Error::Invalid)?, &pin)?;
+    #[cfg(target_os = "macos")]
+    crate::release_bundle::distribution::layout::LayoutScope::detect(root, source)?;
     Snapshot::validate(root, assets)?;
     Ok((scope, package))
 }

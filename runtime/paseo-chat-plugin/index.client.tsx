@@ -119,7 +119,7 @@ function NewChat({theme,host,params,navigation}:PluginScreenProps,{call}:{call:(
   }
   async function submit(){
     if(lock.current||!navigation)return;
-    if(created){try{navigation.openAgent(created);}catch{setFormError("Чат создан, открой его из списка Lyra.");}return;}
+    if(created){try{navigation.openAgent(created);}catch{setFormError("Чат создан, открой его из списка relyra.");}return;}
     if(!target||!picked||!online.some(h=>h.serverId===vm)||!modelKey)return;
     lock.current=true;setCreating(true);setFormError("");
     try{
@@ -149,7 +149,7 @@ function NewChat({theme,host,params,navigation}:PluginScreenProps,{call}:{call:(
       if(!agent?.id)throw Error("Нет ID сессии");
       const next={agentId:agent.id,serverId:target.hostId};
       setCreated(next);
-      try{navigation.openAgent(next);}catch{setFormError("Чат создан, открой его из списка Lyra.");}
+      try{navigation.openAgent(next);}catch{setFormError("Чат создан, открой его из списка relyra.");}
     }catch(error){setFormError(isolate&&error instanceof Error&&error.message.includes("worktree")?error.message:"Paseo не подтвердил создание. Проверь список чатов перед повтором.");}
     finally{lock.current=false;setCreating(false);}
   }
@@ -233,7 +233,7 @@ function NewChat({theme,host,params,navigation}:PluginScreenProps,{call}:{call:(
         {project!=="/home/ubuntu"&&!!project&&<Pressable accessibilityRole="switch" accessibilityState={{checked:isolate,disabled:!capability.worktree&&!isolate}} disabled={creating||!!created||(!capability.worktree&&!isolate)} onPress={()=>{setIsolate(v=>v?false:capability.worktree);createId.current=null;}} style={{flexDirection:"row",alignItems:"center",gap:12,padding:12,...border,borderRadius:9,backgroundColor:c.surface1}}><View style={{flex:1,gap:5}}><Text style={{color:c.foreground,fontSize:14,fontWeight:"500"}}>Изолировать изменения</Text><Text style={muted}>Создать отдельный Git worktree для параллельной работы над независимыми задачами, не затрагивая основной проект. База: последний commit, без незакоммиченных изменений.</Text>{!capability.worktree&&<Text style={muted}>{capabilityMessage(capability)}{isolate?" Отключи изоляцию, чтобы продолжить.":""}</Text>}</View><View style={{width:36,height:20,borderRadius:10,padding:2,alignItems:isolate?"flex-end":"flex-start",backgroundColor:isolate?c.accent:c.surface2}}><View style={{width:16,height:16,borderRadius:8,backgroundColor:isolate?c.accentForeground:c.foregroundMuted}}/></View></Pressable>}
         {section("Название (необязательно)",<View style={{...border,borderRadius:9,padding:12,backgroundColor:c.surface1}}><TextInput value={title} onChangeText={setTitle} editable={!creating} placeholder="Новый чат" placeholderTextColor={c.foregroundMuted} accessibilityLabel="Название чата" style={{color:c.foreground,fontSize:14}}/></View>)}
         {loading&&<ActivityIndicator color={c.accent}/>}
-        {!loading&&!projects.length&&<Text style={muted}>Нет доступных рабочих пространств Lyra. Проверь VM и подключение Paseo.</Text>}
+        {!loading&&!projects.length&&<Text style={muted}>Нет доступных рабочих пространств relyra. Проверь VM и подключение Paseo.</Text>}
         {errors.length>0&&<Text style={{...muted,color:c.statusWarning}}>Не удалось загрузить: {errors.map(vmName).join(", ")}</Text>}
         {formError&&<View style={{padding:12,borderRadius:9,backgroundColor:c.surface2}}><Text style={{color:c.statusWarning,fontSize:13,lineHeight:19}}>{formError}</Text></View>}
         <View style={{flexDirection:"row",justifyContent:"flex-end",gap:8,alignItems:"center"}}>{creating&&<ActivityIndicator color={c.accent}/>}
@@ -250,20 +250,20 @@ function EmptyWorkspace({theme,params,navigation,openScreen}:PluginScreenProps){
   return <View style={{flex:1,minHeight:0,alignItems:"center",justifyContent:"center",gap:12,padding:24,backgroundColor:theme.colors.surface0}}>
     <Icon name="MessageSquare" size={28} color={theme.colors.foregroundMuted}/>
     <Text style={{color:theme.colors.foreground,fontSize:20,fontWeight:"600"}}>Нет открытых вкладок</Text>
-    <Text style={{color:theme.colors.foregroundMuted,textAlign:"center",fontSize:13}}>Чаты продолжают работать. Открой любой чат из списка Lyra.</Text>
+    <Text style={{color:theme.colors.foregroundMuted,textAlign:"center",fontSize:13}}>Чаты продолжают работать. Открой любой чат из списка relyra.</Text>
     <Pressable accessibilityRole="button" onPress={()=>openScreen?.({screenId:"chat",params:{...(params?.projectPath?{projectPath:params.projectPath}:{})}})} style={{padding:10,borderRadius:7,backgroundColor:theme.colors.surface2}}><Text style={{color:theme.colors.foreground}}>Новый чат</Text></Pressable>
     {params?.hostId&&params?.workspaceId&&<Pressable accessibilityRole="button" onPress={()=>navigation?.openWorkspace({workspaceId:params.workspaceId,serverId:params.hostId})} style={{padding:8}}><Text style={{color:theme.colors.foregroundMuted}}>Вернуться в workspace</Text></Pressable>}
   </View>;
 }
 
 export default function contribute(client:PluginClientContext) {
-  const removeEmpty=client.addScreen({id:"empty-workspace",title:"Lyra",Component:EmptyWorkspace});
+  const removeEmpty=client.addScreen({id:"empty-workspace",title:"relyra",Component:EmptyWorkspace});
   const call=(input:any)=>client.rpc(delegationUi,input);
   const removeModels=client.addScreen({id:"model-catalog",title:"Доступные модели",Component:props=>ModelCatalog(props,{call})});
   const removeExtensions=client.addScreen({id:"extensions",title:"Skills и MCP",Component:props=>ExtensionsCatalog(props,{call})});
   const removeToolchains=client.addScreen({id:"toolchains",title:"Toolchain",Component:props=>ToolchainSettings(props,{call})});
-  const removeScreen=client.addScreen({id:"chat",title:"Новый чат Lyra",Component:props=>NewChat(props,{call})});
-  const removeNative=client.addSidebarView({id:"native-preview",title:"Lyra",Component:props=>NativeSidebar(props,{
+  const removeScreen=client.addScreen({id:"chat",title:"Новый чат relyra",Component:props=>NewChat(props,{call})});
+  const removeNative=client.addSidebarView({id:"native-preview",title:"relyra",Component:props=>NativeSidebar(props,{
     openCreate:(path,origin)=>client.openScreen({screenId:"chat",params:{...(path?{projectPath:path}:{}),...origin}}),
     openBlank:(hostId,workspaceId,projectPath)=>client.openScreen({screenId:"empty-workspace",params:{hostId,workspaceId,projectPath}}),
     prepareDelete:(hostId,agentId,vm,hosts,action)=>client.rpc(prepareDeleteChat,{hostId,agentId,vm,hosts,action}),
@@ -274,8 +274,8 @@ export default function contribute(client:PluginClientContext) {
     readUsage:(hostId,vm,refresh)=>client.rpc(vmUsageRpc,{hostId,vm,refresh}),
     delegationCall:call,openModels:params=>client.openScreen({screenId:"model-catalog",params}),openExtensions:()=>client.openScreen({screenId:"extensions"}),openToolchains:()=>client.openScreen({screenId:"toolchains"})
   })});
-  const removeToggle=client.addSidebarHeaderItem({id:"native-toggle",title:"Lyra",Component:()=>(
-    <SidebarRow icon="MessageSquare" label="Lyra" onPress={()=>void client.sidebarView.toggle("native-preview")}/>
+  const removeToggle=client.addSidebarHeaderItem({id:"native-toggle",title:"relyra",Component:()=>(
+    <SidebarRow icon="MessageSquare" label="relyra" onPress={()=>void client.sidebarView.toggle("native-preview")}/>
   )});
   return()=>{removeToggle();removeModels();removeExtensions();removeToolchains();removeNative();removeScreen();removeEmpty();};
 }

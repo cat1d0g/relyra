@@ -77,6 +77,9 @@ pub(crate) struct SupervisorLock {
 }
 impl SupervisorLock {
     fn lock(path: &Path) -> io::Result<Self> {
+        Self::lock_impl(path, true)
+    }
+    fn lock_impl(path: &Path, create: bool) -> io::Result<Self> {
         if path.canonicalize()? != path {
             return Err(uncertain());
         }
@@ -91,7 +94,8 @@ impl SupervisorLock {
         if !private_dir(&dir.metadata()?) || !same(&dir.metadata()?, &fs::symlink_metadata(path)?) {
             return Err(uncertain());
         }
-        let lock = openat(&dir, LOCK, libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK)?;
+        let flags = libc::O_RDWR | libc::O_NONBLOCK | if create { libc::O_CREAT } else { 0 };
+        let lock = openat(&dir, LOCK, flags)?;
         if !matches_at(&dir, LOCK, &lock)? {
             return Err(uncertain());
         }
@@ -669,3 +673,32 @@ mod recovery;
 pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
+
+// Updater never recovers a fence or creates a new native state. Both existing
+// locks remain held until the atomic application exchange is durable.
+#[cfg(target_os = "macos")]
+pub(crate) struct StoppedRuntime {
+    guard: SupervisorLock,
+    _owner: File,
+    scope: crate::owner::local_scope::LocalScope,
+}
+#[cfg(target_os = "macos")]
+impl StoppedRuntime {
+    pub(crate) fn acquire(path: &Path) -> crate::error::Result<Self> {
+        let scope = crate::owner::local_scope::LocalScope::load(path)?;
+        let guard = SupervisorLock::lock_impl(path, false)?;
+        let owner = recovery::owner_lock(&guard)?;
+        let out = Self { guard, _owner: owner, scope };
+        out.check()?;
+        Ok(out)
+    }
+    pub(crate) fn check(&self) -> crate::error::Result<()> {
+        self.guard.revalidate()?;
+        self.scope.verify(&self.guard.path)?;
+        match metadata_at(&self.guard.dir, MARKER) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            _ => return Err(uncertain().into()),
+        }
+        self.scope.check_roster(true)
+    }
+}

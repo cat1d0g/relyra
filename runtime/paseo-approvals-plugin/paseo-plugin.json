@@ -1,6 +1,6 @@
 {
   "id":"lyra-approvals",
-  "name":"Lyra Host Shell",
+  "name":"relyra Host Shell",
   "description":"Approve requests for one VM generation in the paired local Mac Runtime. Requires explicit owner pairing.",
   "requirements":{"paseo":">=0.22.4"}
 }

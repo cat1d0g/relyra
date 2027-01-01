@@ -134,6 +134,8 @@ mod posix {
     }
     pub struct StateRoot {
         path: PathBuf,
+        #[cfg(target_os = "macos")]
+        layout: Option<crate::release_bundle::distribution::layout::LayoutScope>,
         identity: (u64, u64),
         lock: File,
         lock_identity: (u64, u64),
@@ -324,8 +326,14 @@ mod posix {
                 }
                 _ => return Err(Error::Project("Incompatible Runtime data directory class")),
             }
+            #[cfg(target_os = "macos")]
+            let layout = if local.is_some() {
+                crate::release_bundle::distribution::layout::LayoutScope::detect(path, source)?
+            } else { None };
             Ok(Self {
                 path: path.to_owned(),
+                #[cfg(target_os = "macos")]
+                layout,
                 identity,
                 lock,
                 lock_identity,
@@ -335,7 +343,21 @@ mod posix {
         pub fn path(&self) -> &Path {
             &self.path
         }
+        /// Entire native installation envelope is reserved for owner-private
+        /// files. Legacy explicit state roots retain their original scope.
+        pub(crate) fn private_path(&self) -> &Path {
+            #[cfg(target_os = "macos")]
+            if let Some(layout) = &self.layout { return layout.path(); }
+            &self.path
+        }
+        #[cfg(target_os = "macos")]
+        pub(crate) fn update_layout(&self) -> Result<Option<&crate::release_bundle::distribution::layout::LayoutScope>> {
+            if let Some(layout) = &self.layout { layout.verify()?; }
+            Ok(self.layout.as_ref())
+        }
         fn root(&self) -> Result<File> {
+            #[cfg(target_os = "macos")]
+            if let Some(layout) = &self.layout { layout.verify()?; }
             if fs::canonicalize(&self.path).map_err(|_| bad())? != self.path {
                 return Err(bad());
             }
@@ -354,6 +376,13 @@ mod posix {
         }
         pub fn verify(&self) -> Result<()> {
             self.root().map(|_| ())
+        }
+        /// Durable owner preference publication fence before deferred effects.
+        pub(crate) fn sync_owner_preferences(&self,expected:&[u8])->Result<()> {
+            let root=self.root()?;
+            root.sync_all()?;
+            if self.read("vm-preferences.json")?.as_deref()!=Some(expected){return Err(Error::Invalid);}
+            self.verify()
         }
         fn parts(path: &str) -> Result<Vec<CString>> {
             if path.is_empty() || path.starts_with('/') || path.contains('\\') {
@@ -927,6 +956,7 @@ impl StateRoot {
     pub fn path(&self) -> &Path {
         Path::new("")
     }
+    pub(crate) fn private_path(&self) -> &Path { self.path() }
     pub fn read(&self, _: &str) -> Result<Option<Vec<u8>>> {
         Err(Error::Invalid)
     }

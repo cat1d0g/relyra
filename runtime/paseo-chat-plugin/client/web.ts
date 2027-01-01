@@ -165,7 +165,7 @@ export function hideNewAgentLaunchers(hostId:string,workspaceId:string){
   return()=>{observer.disconnect();document.body?.removeAttribute(mark);style.remove();};
 }
 
-// Presentation only: only native footer controls inside the sidebar that contains Lyra.
+// Presentation only: only native footer controls inside the sidebar that contains relyra.
 // Host/settings remain available and the default sidebar is unaffected after unmount.
 export function bindSidebarChrome(){
   if(Platform.OS!=="web"||typeof document==="undefined"||!document.body||!document.head)return ()=>{};
@@ -217,7 +217,7 @@ export function bindShellPermissions({hostId,workspaceId,agentId,vm,project,them
  for(const b of [manual,auto]){style(b);Object.assign(b.style,{width:'100%',marginTop:'8px',textAlign:'left',padding:'10px'});}
  const link=document.createElement('div'),code=document.createElement('input'),connect=document.createElement('button');
  const linkText=document.createElement('div');
- linkText.textContent='Lyra → Paseo → Создать код подключения';
+ linkText.textContent='relyra → Paseo → Создать код подключения';
  code.type='password';code.autocomplete='off';code.maxLength=24;code.placeholder='Одноразовый код';
  code.setAttribute('aria-label',code.placeholder);
  Object.assign(code.style,{width:'145px',background:theme.surface2,color:theme.foreground,padding:'7px',borderRadius:'6px',border:'1px solid '+theme.border,marginRight:'6px'});
@@ -234,7 +234,7 @@ export function bindShellPermissions({hostId,workspaceId,agentId,vm,project,them
   const value=code.value.trim();code.value='';
   if(!/^[a-f0-9]{24}$/.test(value)){linkText.textContent='Проверьте код подключения';return;}
   connect.disabled=true;
-  try{await pair(value);refresh();if(!paired())linkText.textContent='Создайте новый код в Lyra → Paseo';}
+  try{await pair(value);refresh();if(!paired())linkText.textContent='Создайте новый код в relyra → Paseo';}
   finally{connect.disabled=false;}
  };
  code.onkeydown=e=>e.stopPropagation();

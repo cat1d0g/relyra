@@ -1,7 +1,12 @@
 //! Explicit reviewed release artifact bundle. No source tree copy, cargo,
 //! state access, network, guest action, or runtime download.
 pub(crate) mod distribution;
+pub(crate) mod guest_pack;
+pub(crate) mod paseo_pack;
+
 pub(crate) mod relay;
+#[cfg(target_os = "macos")]
+pub(crate) mod update;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{

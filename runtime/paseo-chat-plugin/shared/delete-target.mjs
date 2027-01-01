@@ -11,7 +11,7 @@ export function validateCascadeHosts(route,hosts){
   const ids=new Set(),vms=new Set();
   for(const h of hosts){
     if(!h||typeof h.hostId!=="string"||!host.test(h.hostId)||!isLyraHost({label:h.vm})||ids.has(h.hostId)||vms.has(h.vm))throw Error("Некорректный список VM.");
-    if(h.online!==true)throw Error("Подключи все VM Lyra, чтобы проверить связанные чаты.");
+    if(h.online!==true)throw Error("Подключи все VM relyra, чтобы проверить связанные чаты.");
     ids.add(h.hostId);vms.add(h.vm);
   }
   if(!hosts.some(h=>h.hostId===route.hostId&&h.vm===route.vm))throw Error("VM выбранного чата не подтверждена.");

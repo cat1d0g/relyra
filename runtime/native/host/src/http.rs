@@ -45,6 +45,8 @@ struct Owner {
     owner: String,
     browser: String,
     picker: FolderPicker,
+    base_preparation: Mutex<()>,
+    base_cancel: std::sync::atomic::AtomicBool,
 }
 impl Owner {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, LocalOwner>> {
@@ -55,6 +57,11 @@ impl Owner {
     fn execute(&self, data: Value, permit: OwnerPermit) -> Result<Reply> {
         let reply = match data["operation"].as_str().ok_or(Error::Invalid)? {
             "host-command-stop" => self.stops.request(data, permit)?,
+            "qemu-base-prepare" => {
+                let _lease = self.base_preparation.try_lock().map_err(|_| Error::Project("Ubuntu image preparation already running"))?;
+                let plan = self.lock()?.prepare_guest_base(data, permit)?;
+                plan.run(&self.base_cancel)?
+            }
             "choose" => {
                 let request = ChoiceRequest::parse(&data)?;
                 self.lock()?.verify_project_access()?;
@@ -574,6 +581,8 @@ pub async fn serve_local(
     runtime.bind_console(gate.clone())?;
     let owner = Arc::new(Owner {
         stops: runtime.command_stops(),
+        base_preparation: Mutex::new(()),
+        base_cancel: std::sync::atomic::AtomicBool::new(false),
         runtime: Mutex::new(runtime),
         assets,
         owner: token()?,
@@ -721,6 +730,7 @@ pub async fn serve_local(
     }
     // Wait for bounded in-flight owner operations; no new requests accepted.
     drop(listener);
+    owner.base_cancel.store(true, std::sync::atomic::Ordering::Release);
     if let Some(bridge) = &skill_bridge {
         bridge.retire();
     }
@@ -747,7 +757,10 @@ pub async fn serve_local(
     drop(mcp_bridge);
     drop(dispatch_bridge);
     drop(shell_proposal_bridge);
-    tokio::task::spawn_blocking(move || owner.lock()?.drain())
+    tokio::task::spawn_blocking(move || {
+        let _base = owner.base_preparation.lock().map_err(|_| Error::State("Image preparation unavailable"))?;
+        owner.lock()?.drain()
+    })
         .await
         .map_err(|_| Error::State("Owner shutdown failed"))?
 }

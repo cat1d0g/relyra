@@ -146,7 +146,7 @@ impl Index {
         }
         let record = project(&expanded, home)?;
         let path = Path::new(&record.root);
-        if overlap(path, root.path())? || overlap(path, protected)? {
+        if overlap(path, root.private_path())? || overlap(path, protected)? {
             return Err(project_error(
                 "Папка пересекается с приватными данными Lyra",
             ));
@@ -892,7 +892,7 @@ pub(crate) mod controller {
             let [(record, _)] = rows.as_slice() else {
                 return Err(Error::Invalid);
             };
-            if overlap(Path::new(&record.root), state.path())? {
+            if overlap(Path::new(&record.root), state.private_path())? {
                 return Err(project_error(
                     "Папка пересекается с приватными данными Lyra",
                 ));
@@ -1021,7 +1021,7 @@ pub(crate) mod controller {
                     if !protected.is_absolute() {
                         return Err(Error::Invalid);
                     }
-                    if overlap(Path::new(&record.root), state.path())?
+                    if overlap(Path::new(&record.root), state.private_path())?
                         || overlap(Path::new(&record.root), protected)?
                     {
                         return Err(project_error(

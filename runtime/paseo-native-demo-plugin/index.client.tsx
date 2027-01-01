@@ -6,7 +6,7 @@ const key="lyra.native-demo";
 function DemoControl(){
   const composer=useComposer();
   if(composer.context!=="agent")return null;
-  return <Action title="Демо карточки Lyra" icon="Shield" onPress={()=>composer.setMetadata({[key]:composer.agent.metadata[key]===true?null:true})}/>;
+  return <Action title="Демо карточки relyra" icon="Shield" onPress={()=>composer.setMetadata({[key]:composer.agent.metadata[key]===true?null:true})}/>;
 }
 function DemoFooter({theme,host,agentId}:PluginChatFooterItemProps){
   const enabled=useAgent(agentId,a=>a.metadata?.[key]===true);
@@ -28,7 +28,7 @@ function DemoFooter({theme,host,agentId}:PluginChatFooterItemProps){
   return <View style={{marginHorizontal:12,marginVertical:6,padding:10,borderRadius:10,borderColor:c.border,borderWidth:1,backgroundColor:c.surface1,gap:8}}>
     <View style={{flexDirection:"row",alignItems:"center",gap:6,flexWrap:"wrap"}}>
       <Icon name="ShieldCheck" size={16} color={c.foregroundMuted}/>
-      <Text style={{flex:1,minWidth:100,fontSize:13,fontWeight:"600",color:c.foreground}}>Lyra · ДЕМО</Text>
+      <Text style={{flex:1,minWidth:100,fontSize:13,fontWeight:"600",color:c.foreground}}>relyra · ДЕМО</Text>
       {button(expanded?"Свернуть":"Раскрыть",()=>setExpanded(v=>!v))}
       {button("Отклонить",dismiss)}
       {button("Разрешить",dismiss,true)}

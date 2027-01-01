@@ -5,22 +5,34 @@
 use super::*;
 use std::ffi::OsString;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod layout;
+
 const LAUNCHERS: [&str; 2] = ["Lyra.command", "Lyra.sh"];
 
-fn script(package: &VerifiedBundle) -> String {
+pub(super) fn script(package: &VerifiedBundle) -> String {
     let checksum = match package.target.platform {
         Platform::Darwin => "/usr/bin/env -i /usr/bin/shasum -a 256",
         Platform::Linux => "/usr/bin/sha256sum",
     };
     let executable = digest(&package.assets["native/lyra-runtime"].bytes);
     let pin = package.pin();
+    let (auto_parse, auto_exec) = match package.target.platform {
+        Platform::Darwin => (r#"case "$port" in --auto-update) ;; ''|*[!0-9]*|??????*) exit 64 ;; esac"#, r#"if [ "$port" = --auto-update ]; then
+    case "$PWD" in */app) ;; *) exit 65 ;; esac
+    root=${PWD%/app}
+    [ "$LYRA_RUST_STATE" = "$root/state" ] || exit 65
+    exec "$host" release-update auto "$root"
+fi"#),
+        Platform::Linux => (r#"case "$port" in ''|*[!0-9]*|??????*) exit 64 ;; esac"#, ""),
+    };
     format!(
         r#"#!/bin/sh
 set -eu
 [ "$#" -le 1 ] || exit 64
 : "${{LYRA_RUST_STATE:?Set LYRA_RUST_STATE to a private Rust Runtime directory}}"
 port=${{1-8766}}
-case "$port" in ''|*[!0-9]*|??????*) exit 64 ;; esac
+{auto_parse}
 case "$0" in */*) base=${{0%/*}} ;; *) base=. ;; esac
 CDPATH='' cd -P -- "${{base:-/}}"
 bundle="$PWD/bundle"
@@ -29,6 +41,7 @@ host="$bundle/native/lyra-runtime"
     [ -f "$host" ] && [ -x "$host" ] || exit 65
 sum=$({checksum} < "$host")
 [ "${{sum%% *}}" = "{executable}" ] || exit 65
+{auto_exec}
 exec "$host" launch "$bundle" '{pin}' "$LYRA_RUST_STATE" "$port"
 "#
     )
@@ -37,7 +50,7 @@ exec "$host" launch "$bundle" '{pin}' "$LYRA_RUST_STATE" "$port"
 // Never fall back to ordinary rename: even an empty directory belonging to
 // another invocation must survive a concurrent publisher.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn publish_once(parent: &File, stage: &OsStr, dest: &OsStr) -> io::Result<()> {
+pub(super) fn publish_once(parent: &File, stage: &OsStr, dest: &OsStr) -> io::Result<()> {
     let fd = parent.as_raw_fd();
     let from = CString::new(stage.as_bytes()).map_err(|_| invalid())?;
     let to = CString::new(dest.as_bytes()).map_err(|_| invalid())?;
@@ -61,7 +74,7 @@ fn publish_once(parent: &File, stage: &OsStr, dest: &OsStr) -> io::Result<()> {
     Ok(())
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn publish_once(_: &File, _: &OsStr, _: &OsStr) -> io::Result<()> {
+pub(super) fn publish_once(_: &File, _: &OsStr, _: &OsStr) -> io::Result<()> {
     Err(invalid())
 }
 
@@ -72,28 +85,37 @@ fn still_pinned(dir: &Tree) -> io::Result<bool> {
     ))
 }
 
+fn write_launcher(stage: &Tree, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let mut f = openat(
+        &stage.fd,
+        OsStr::new(name),
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+    )?;
+    f.write_all(bytes)?;
+    f.set_permissions(fs::Permissions::from_mode(0o700))?;
+    f.sync_all()?;
+    if stage.read(name, bytes.len(), Some(0o700))?.bytes != bytes {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn distribution_launchers(stage: &Tree, package: &VerifiedBundle) -> io::Result<()> {
+    let bytes = script(package).into_bytes();
+    for name in LAUNCHERS {
+        write_launcher(stage, name, &bytes)?;
+    }
+    let names = ["bundle", LAUNCHERS[0], LAUNCHERS[1]].map(String::from);
+    stage.check(&Layout::from([(PathBuf::new(), BTreeSet::from(names))]))?;
+    stage.fd.sync_all()
+}
+
 fn populate(input: &Path, stage: &Tree, target: Target) -> io::Result<String> {
     let bundle = stage.path.join("bundle");
     let pin = build_kind(input, &bundle, target, false, false, false, true)?;
     let package = VerifiedBundle::verify_local(&bundle, &pin, target)?;
     package.verify_current_executable()?;
-    let bytes = script(&package).into_bytes();
-    for name in LAUNCHERS {
-        let mut f = openat(
-            &stage.fd,
-            OsStr::new(name),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        )?;
-        f.write_all(&bytes)?;
-        f.set_permissions(fs::Permissions::from_mode(0o700))?;
-        f.sync_all()?;
-        if stage.read(name, bytes.len(), Some(0o700))?.bytes != bytes {
-            return Err(invalid());
-        }
-    }
-    let names = ["bundle", LAUNCHERS[0], LAUNCHERS[1]].map(String::from);
-    stage.check(&Layout::from([(PathBuf::new(), BTreeSet::from(names))]))?;
-    stage.fd.sync_all()?;
+    distribution_launchers(stage, &package)?;
     Ok(pin)
 }
 

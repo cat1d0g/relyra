@@ -1,5 +1,5 @@
 {
   "id": "lyra-dispatch",
-  "description": "Explicit, project-scoped delegation through the Lyra management channel. New cross-VM tasks require the owner's approval.",
+  "description": "Explicit, project-scoped delegation through the relyra management channel. New cross-VM tasks require the owner's approval.",
   "requirements": {"paseo": ">=0.22.3"}
 }

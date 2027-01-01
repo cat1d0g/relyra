@@ -1,8 +1,9 @@
 // The shipped module is also the source. All mutations are owner-scoped POSTs.
 const operations = new Set([
   "project-folder-inspect","project-working-dir","project-working-clear","project-folder-as-working","project-git-init","project-common-add","project-common-mode","project-common-remove","project-groups-init","project-groups-sync","project-group-create","project-group-rename","project-group-toggle","project-group-remove","project-folder-add","project-folder-mode","project-folder-main","project-folder-remove",
+  "release-update-status","release-auto-configure",
   "dispatch-queue","shell-proposal-inbox","catalog", "choose", "add", "remove", "preview-share", "share-project", "qemu-catalog",
-  "qemu-create", "qemu-create-configured", "qemu-configure-hardware", "qemu-configure-shares", "qemu-resize-disk", "qemu-resource-save", "qemu-network-save", "qemu-network-check", "qemu-environment-save", "qemu-filter-save", "qemu-filter-preview", "qemu-filter-discover",
+  "qemu-paseo-stage", "qemu-base-prepare", "qemu-create", "qemu-create-configured", "qemu-configure-hardware", "qemu-configure-shares", "qemu-resize-disk", "qemu-resource-save", "qemu-network-save", "qemu-network-check", "qemu-environment-save", "qemu-filter-save", "qemu-filter-preview", "qemu-filter-discover",
   "qemu-proxy-prepare","qemu-proxy-start","qemu-proxy-revoke","qemu-proxy-shell-proposal-prepare","qemu-proxy-shell-proposal-start",
   "qemu-shell-proposal-start","qemu-shell-proposal-view","qemu-shell-proposal-result","qemu-shell-proposal-dismiss","qemu-shell-proposal-revoke",
   "qemu-remove", "qemu-action", "qemu-local-ssh", "qemu-ssh-info", "qemu-console-open", "qemu-console-output", "qemu-console-input",
@@ -252,8 +253,8 @@ function launch() {
   let storage;try{storage=sessionStorage;}catch{}
   let owner;try{owner=ownerFromLink(token,location,history,storage);}catch{owner=null;}
   const api=client(token,owner);
-  const tabs={projects:"Проекты",vms:"Виртуальные машины",host:"Host Shell",approvals:"Подтверждения",paseo:"Paseo"};
-  let tab="projects", catalog=null, busy=false, closeConsole=()=>{}, clearManagement=()=>{}, clearProxyReview=()=>{};
+  const tabs={projects:"Проекты",vms:"Виртуальные машины",host:"Host Shell",approvals:"Подтверждения",paseo:"Paseo",updates:"Обновления"};
+  let tab="projects", catalog=null, releaseUpdate=null, busy=false, closeConsole=()=>{}, clearManagement=()=>{}, clearProxyReview=()=>{};
   let pendingHostPlan=null,renderRevision=0,hostProject="";
   const requireNoHostPlan=()=>{if(pendingHostPlan)throw Error("Сначала отмените или завершите текущий подтверждаемый план Host Shell.");};
   const nav=el("nav",{}), content=el("div",{class:"clean-stack"}), status=text(""), progress=text("");
@@ -276,6 +277,7 @@ function launch() {
     const nextCatalog=await api("catalog");
     if(!Array.isArray(nextCatalog.projects)||!Array.isArray(nextCatalog.qemu?.vms))
       throw Error("Некорректный каталог Runtime.");
+    if(next==="updates"){try{releaseUpdate=await api("release-update-status");}catch{releaseUpdate={state:"unavailable"};}}
     catalog=nextCatalog;tab=next;render();
   }
   async function apply(op,name,data,confirmText) {
@@ -773,6 +775,10 @@ function launch() {
   }
   function groupProjectPage(imported=null){
     const live=catalog.qemu.vms.some(v=>v.state!=="Stopped"), groups=catalog.project_groups;
+    const liveCommon=live&&catalog.live_common_folders?.ready===true;
+    const folderBlocked=id=>live&&(!!id||!liveCommon);
+    const standaloneBlocked=(checked,id)=>live&&!id&&(checked.registered!==false||!!checked.overlap);
+    const liveCommonReason=catalog.live_common_folders?.reason;
     const applyGroup=(op,fields,question)=>apply(op,"",fields,question);
     const accessLabel=mode=>mode==="read-write"?"Чтение и запись":mode==="read-only"?"Чтение":"Доступ родителя";
     const inherited=mode=>el("small",{class:"clean-note"},"Наследуется: "+accessLabel(mode));
@@ -786,7 +792,7 @@ function launch() {
     function bindFolderInspector(path,accessField,add,decision,id){
       let seq=0,timer;
       const revision=renderRevision;
-      const reset=()=>{seq++;clearTimeout(timer);accessField.hidden=false;add.disabled=live;decision.replaceChildren();};
+      const reset=()=>{seq++;clearTimeout(timer);accessField.hidden=false;add.disabled=folderBlocked(id);decision.replaceChildren();};
       const inspect=async()=>{
         const value=path.value,request=++seq;clearTimeout(timer);
         if(!value.trim()){reset();return;}
@@ -796,10 +802,11 @@ function launch() {
           if(checked.overlap?.kind==="parent"){
             accessField.hidden=true;add.disabled=true;showParent(checked,id,decision);
           }else{
-            accessField.hidden=false;add.disabled=live;decision.replaceChildren();
+            accessField.hidden=false;add.disabled=folderBlocked(id)||standaloneBlocked(checked,id);decision.replaceChildren();
             if(checked.overlap?.kind==="child")decision.append(text("Внутри папки уже подключён каталог: "+checked.overlap.root));
+            else if(live&&!id&&checked.registered!==false)decision.append(text("Эта папка уже зарегистрирована. Остановите VM для объединения или изменения прав."));
           }
-        }catch(e){if(request===seq&&revision===renderRevision&&path.value===value){accessField.hidden=false;add.disabled=live;decision.replaceChildren();}}
+        }catch(e){if(request===seq&&revision===renderRevision&&path.value===value){accessField.hidden=false;add.disabled=folderBlocked(id);decision.replaceChildren();}}
       };
       path.addEventListener("input",()=>{reset();timer=setTimeout(inspect,250);});
       path.addEventListener("change",inspect);
@@ -813,30 +820,31 @@ function launch() {
         return;
       }
       if(checked.overlap?.kind==="child")throw Error("Внутри папки уже подключён каталог: "+checked.overlap.root+". Сначала уберите пересечение.");
+      if(folderBlocked(id)||standaloneBlocked(checked,id))throw Error("Остановите VM для объединения папок или изменения доступа.");
       if(checked.git_root&&checked.git_root!==checked.path){
         decision.replaceChildren(text("Корень Git: "+checked.git_root),text("Выберите весь репозиторий или только эту подпапку без Git."),group(
-          button("Весь репозиторий",()=>applyGroup(op,{...base,path:checked.git_root,...(id?{working_path:checked.path}:{})},"Подключить весь репозиторий с выбранными правами?"),live,true),
-          button("Только подпапку (без Git)",()=>applyGroup(op,{...base,path:checked.path,allow_partial_git:true},"Подключить только эту папку, без Git и worktree?"),live),button("Отмена",()=>decision.replaceChildren())));return;
+          button("Весь репозиторий",()=>applyGroup(op,{...base,path:checked.git_root,...(id?{working_path:checked.path}:{})},"Подключить весь репозиторий с выбранными правами?"),folderBlocked(id)||(live&&!id&&(checked.git_root_registered!==false||checked.git_root_overlap!==false)),true),
+          button("Только подпапку (без Git)",()=>applyGroup(op,{...base,path:checked.path,allow_partial_git:true},"Подключить только эту папку, без Git и worktree?"),folderBlocked(id)),button("Отмена",()=>decision.replaceChildren())));return;
       }
-      await applyGroup(op,{...base,path:checked.path},id?"Добавить папку? Если она уже в проекте, станет общей с максимальным доступом.":"Добавить общую папку для всех VM? Если она уже подключена, будет сохранён максимальный доступ.");
+      await applyGroup(op,{...base,path:checked.path},id?"Добавить папку? Если она уже в проекте, станет общей с максимальным доступом.":liveCommon?"Добавить эту новую общую папку для всех VM без перезапуска?":"Добавить общую папку для всех VM? Если она уже подключена, будет сохранён максимальный доступ.");
     }
     const common=catalog.common_folders||[];
     const commonBox=el("div",{class:"project-inline common-folder-editor"}),commonPath=input("/путь/к/папке"),commonAccess=options([["read-only","Чтение"],["read-write","Чтение и запись"]],"read-only"),commonDecision=el("div",{});commonBox.hidden=true;
-    const commonAccessField=field("Доступ",commonAccess),commonAdd=button("Добавить общую папку",()=>{commonInspector.reset();return addFolder(commonPath,commonAccess,null,commonDecision,commonAccessField,commonAdd);},live,true);
+    const commonAccessField=field("Доступ",commonAccess),commonAdd=button("Добавить общую папку",()=>{commonInspector.reset();return addFolder(commonPath,commonAccess,null,commonDecision,commonAccessField,commonAdd);},folderBlocked(null),true);
     const commonInspector=bindFolderInspector(commonPath,commonAccessField,commonAdd,commonDecision,null);
     commonBox.append(field("Папка на компьютере",commonPath),group(button("Выбрать каталог",async()=>{commonPath.value=(await api("choose")).path;await commonInspector.inspect();}),commonAccessField,commonAdd,button("Отмена",()=>{commonBox.hidden=true;commonPath.value="";commonInspector.reset();})),commonDecision);
 
     const commonRows=common.map(f=>{
       const select=options([["read-only","Чтение"],["read-write","Чтение и запись"]],f.mode);select.disabled=live||!f.available;
       select.addEventListener("change",()=>act(async()=>{const chosen=select.value;if(!window.confirm("Изменить доступ к общей папке для всех VM?")){select.value=f.mode;return;}try{await applyGroup("project-common-mode",{key:f.key,mode:chosen});}catch(e){select.value=f.mode;throw e;}}));
-      return el("div",{class:"project-folder-row"},el("div",{class:"project-folder-name"},el("strong",{},f.root||"Недоступная папка"),el("small",{},f.overlapping_parent?"Подпапка: "+f.overlapping_parent:f.target||"Общая папка")),f.overlapping_parent?inherited(f.overlapping_parent_mode):select,projectIcon("×","Убрать общую папку",()=>applyGroup("project-common-remove",{key:f.key},"Убрать общую папку из Lyra для всех VM? Файлы останутся на компьютере."),live,"danger"));
+      return el("div",{class:"project-folder-row"},el("div",{class:"project-folder-name"},el("strong",{},f.root||"Недоступная папка"),el("small",{},f.overlapping_parent?"Подпапка: "+f.overlapping_parent:f.target||"Общая папка")),f.overlapping_parent?inherited(f.overlapping_parent_mode):select,projectIcon("×","Убрать общую папку",()=>applyGroup("project-common-remove",{key:f.key},"Убрать общую папку из relyra для всех VM? Файлы останутся на компьютере."),live&&(!liveCommon||f.live_removable!==true),"danger"));
     });
-    const commonCard=card(el("div",{class:"project-row project-heading"},head("Общие папки"),el("span",{class:"project-spacer"}),projectIcon("+","Добавить общую папку",()=>{commonBox.hidden=!commonBox.hidden;},live)),commonBox,...commonRows,...(!commonRows.length?[text("Папки без привязки к проекту, доступные всем VM.")]:[]));
+    const commonCard=card(el("div",{class:"project-row project-heading"},head("Общие папки"),el("span",{class:"project-spacer"}),projectIcon("+","Добавить общую папку",()=>{commonBox.hidden=!commonBox.hidden;},folderBlocked(null))),...(live?[text(liveCommon?"Новые отдельные общие папки можно добавлять и удалять без перезапуска. Изменение прав и объединение требуют остановки VM.":liveCommonReason==="guest-update"?"Для горячих общих папок обновите гостевую службу и перезапустите VM.":"Горячие изменения общих папок пока недоступны. Проверьте готовность VM или остановите их.")]:[]),commonBox,...commonRows,...(!commonRows.length?[text("Папки без привязки к проекту, доступные всем VM.")]:[]));
     const createBox=el("div",{class:"project-inline"}),createName=input("Название проекта");
     const plus=projectIcon("+","Создать проект",()=>{createBox.hidden=!createBox.hidden;});createBox.hidden=true;
     createBox.append(group(createName,button("Создать",()=>applyGroup("project-group-create",{title:createName.value.trim()}),live&&!catalog.project_groups_active,true),button("Отмена",()=>{createBox.hidden=true;createName.value="";})));
     const header=el("div",{class:"clean-stack"},el("div",{class:"project-row project-heading"},head("Проекты"),el("span",{class:"project-spacer"}),plus),createBox,
-      ...(live?[text("Чтобы изменить доступ к папкам, остановите все VM.")]:[]),
+      ...(live?[text("Чтобы изменить доступ к папкам проекта, остановите все VM.")]:[]),
       ...(catalog.project_groups_overlap?[text("Есть пересекающиеся маунты. Перед запуском уберите вложенный маунт или используйте его как рабочий каталог.")]:[]),
       ...(!catalog.project_groups_active?[text("При первом изменении доступ станет общим для всех VM. Сохраняются только права, которые уже были у всех VM."),button("Применить общие настройки",()=>applyGroup("project-groups-init",{},"Применить единые настройки проектов ко всем VM?"),live)]:[]),
       ...(catalog.project_groups_active&&catalog.project_groups_synced===false?[text("Настройки общих папок ещё не синхронизированы."),button("Синхронизировать",()=>applyGroup("project-groups-sync",{},"Применить сохранённые настройки ко всем VM?"),live)]:[]));
@@ -851,7 +859,7 @@ function launch() {
       const gitRow=el("div",{class:"project-row project-git-row"},text(gitLabel),el("span",{class:"project-spacer"}),...(git.can_init?[button("Инициализировать Git",()=>applyGroup("project-git-init",{id:p.id},"Создать Git-репозиторий на Mac в рабочем каталоге? Вложенные репозитории и существующий Git не будут изменены."),false)]:[]));
       const alias=p.working_dir?.alias?el("div",{class:"project-folder-row"},el("div",{class:"project-folder-name"},el("strong",{},p.working_dir.root),el("small",{},"Основная папка · "+p.working_dir.target)),inherited(p.working_dir.mode),projectIcon("×","Убрать рабочий каталог",()=>applyGroup("project-working-clear",{id:p.id},"Убрать логический рабочий каталог? Маунт останется."),live,"danger")):null;
 
-      const titleRow=el("div",{class:"project-row project-heading"},head(p.name),projectIcon("✎","Переименовать "+p.name,()=>{renameBox.hidden=!renameBox.hidden;},live&&!catalog.project_groups_active),projectIcon("×","Удалить "+p.name,()=>applyGroup("project-group-remove",{id:p.id},"Удалить проект из Lyra? Исходные папки останутся на компьютере."),live,"danger"),el("span",{class:"project-spacer"}),projectIcon("⏻",p.enabled?"Отключить проект для всех VM":"Включить проект для всех VM",()=>applyGroup("project-group-toggle",{id:p.id,enabled:!p.enabled},(p.enabled?"Отключить":"Включить")+" проект для всех VM?"),live||(!p.folders.length&&!p.working_dir),p.enabled?"enabled":""));
+      const titleRow=el("div",{class:"project-row project-heading"},head(p.name),projectIcon("✎","Переименовать "+p.name,()=>{renameBox.hidden=!renameBox.hidden;},live&&!catalog.project_groups_active),projectIcon("×","Удалить "+p.name,()=>applyGroup("project-group-remove",{id:p.id},"Удалить проект из relyra? Исходные папки останутся на компьютере."),live,"danger"),el("span",{class:"project-spacer"}),projectIcon("⏻",p.enabled?"Отключить проект для всех VM":"Включить проект для всех VM",()=>applyGroup("project-group-toggle",{id:p.id,enabled:!p.enabled},(p.enabled?"Отключить":"Включить")+" проект для всех VM?"),live||(!p.folders.length&&!p.working_dir),p.enabled?"enabled":""));
       const rows=p.folders.map(f=>{
         const select=options([["read-only","Чтение"],["read-write","Чтение и запись"]],f.mode);select.disabled=live||!f.available;
         select.addEventListener("change",()=>act(async()=>{const chosen=select.value;if(!window.confirm("Изменить доступ к этой папке для всех VM?")){select.value=f.mode;return;}try{await applyGroup("project-folder-mode",{id:p.id,key:f.key,mode:chosen});}catch(e){select.value=f.mode;throw e;}}));
@@ -892,11 +900,12 @@ function launch() {
     const selected=choices.find(p=>p.key===hostProject);
     return [card(head("Host Shell и Toolchain"),field("Рабочая папка",chooser)),...(selected?[card(head("Toolchain"),toolchainPanel(selected)),card(head("Host Shell"),commandPanel(selected,imported))]:[text("Сначала подключите папку проекта.")])];
   }
-  function mounts(existing) {
+  function mounts(existing,onChange=()=>{}) {
     const candidates=catalog.projects.filter(p=>p.shared),read=[];
     const blocks=candidates.map(p=>{
       const saved=existing.find(m=>m.key===p.key);
       const mode=options([["","Не подключать"],["read-only","Чтение"],["read-write","Чтение и запись"]],saved?.mode||"");
+      mode.addEventListener("change",onChange);
       const git=el("input",{type:"checkbox",checked:saved?.filters?.gitignore??true});
       const lyra=el("input",{type:"checkbox",checked:saved?.filters?.lyraignore??true});
       read.push(()=>mode.value?{key:p.key,mode:mode.value,filters:{private:true,gitignore:git.checked,lyraignore:lyra.checked}}:null);
@@ -910,25 +919,104 @@ function launch() {
     return {view:group(field("Процессоры",cpu),field("Оперативная память",ram)),get:()=>({cpus:cpu.valueAsNumber,memory:Number(ram.value)})};
   }
   function vmPage(){
-    const suffix=input("demo"),size=number(3,1024,16),h=hw(),m=globalProjects()?null:mounts([]);
+    let updatePaseoOpt=()=>{};
+    const suffix=input("demo"),size=number(3,1024,16),h=hw(),m=globalProjects()?null:mounts([],()=>updatePaseoOpt());
     const supported=catalog.qemu.capabilities?.local_ssh===true;
     const initialEnvironment=catalog.qemu.capabilities?.vm_environment===true?environmentFields({region:"utc",language:"utc",timezone:"utc"}):null;
     const management=el("input",{type:"checkbox",checked:!!initialEnvironment&&supported,disabled:!supported});
-    const create=disclosure("Создать VM",field("Имя после lyra-qemu-",suffix),h.view,field("Диск, ГиБ",size),
+    const paseoFirstSupported=catalog.qemu.capabilities?.paseo_first_boot===true;
+    const paseoFirst=el("input",{type:"checkbox",checked:false});
+    const paseoFirstHint=text("");
+    const selectedMounts=()=>m?m.get():globalMounts();
+    const canPaseoFirst=()=>paseoFirstSupported&&supported&&management.checked&&selectedMounts().length===0;
+    updatePaseoOpt=()=>{
+      paseoFirst.disabled=!canPaseoFirst();
+      if(paseoFirst.disabled)paseoFirst.checked=false;
+      paseoFirstHint.textContent=!supported||!management.checked?"Включите локальное SSH-управление.":selectedMounts().length?"На первый запуск не должны подключаться проекты и общие папки.":"Runtime дополнительно проверит отсутствие подключений Skills и других ресурсов.";
+    };
+    management.addEventListener("change",updatePaseoOpt);
+    updatePaseoOpt();
+    const needsBase=catalog.qemu.image_ready!==true;
+    const baseSupported=catalog.qemu.capabilities?.image_prepare===true;
+    const baseSource=options([["official","Скачать оригинальный образ Ubuntu"],["local","Локальный официальный образ"],["mirror","Скачать оригинальный образ с GitHub"]],"official");
+    const basePath=input("/абсолютный/путь/к/официальному-образу.img");
+    const basePathField=field("Файл в приватной папке на компьютере",basePath);basePathField.hidden=true;
+    baseSource.addEventListener("change",()=>{basePathField.hidden=baseSource.value!=="local";});
+    const create=disclosure("Создать VM",field("Название VM",suffix),h.view,field("Диск, ГиБ",size),
       ...(initialEnvironment?[head("Регион, язык и время"),initialEnvironment.view,text("Окружение будет применено автоматически при первом запуске. Для этого необходим локальный канал SSH.")]:[]),
       el("label",{class:"clean-actions"},management," Локальное SSH-управление"),
       text(supported?"Только при создании VM. Подключение с компьютера к Ubuntu через loopback; выход VM в интернет не включается.":"Локальное SSH-управление пока недоступно в Runtime."),
-      ...(m?[m.view]:[text("Папки подключаются по общим настройкам в разделе «Проекты».")]),text("Нужен проверенный базовый образ в локальном кеше Runtime. Из сети он не загружается."),
+      ...(paseoFirstSupported?[el("label",{class:"clean-actions"},paseoFirst," Подготовить пакеты Paseo при первом запуске"),text("Проверенный локальный кэш пакетов должен быть предварительно импортирован офлайн-командой CLI. Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются."),paseoFirstHint]:[]),
+      ...(m?[m.view]:[text("Папки подключаются по общим настройкам в разделе «Проекты».")]),...(needsBase&&baseSupported?[head("Базовый образ Ubuntu"),text("При первом создании Runtime подготовит закреплённый неизменённый образ Ubuntu. Загрузка выполняется на компьютере из закреплённого релиза Ubuntu. Если он недоступен, выберите тот же образ локально. GitHub-источник доступен только после публикации оригинальных образов."),field("Источник",baseSource),basePathField]:[text(needsBase?"Нужен проверенный базовый образ в локальном кеше Runtime.":"Базовый образ в кеше. Runtime проверит контрольную сумму при создании VM.")]),
       button("Создать",async()=>{
         const environment=initialEnvironment?.get();
         if(environment&&!management.checked&&Object.values(environment).some(v=>v!=="utc"))throw Error("Для применения выбранного окружения включите локальное SSH-управление.");
+        const requestedPaseo=paseoFirst.checked;
+        if(requestedPaseo&&!canPaseoFirst())throw Error("Подготовка Paseo при первом запуске требует локального SSH и отсутствия подключённых папок.");
+        if(needsBase&&baseSupported){
+          const source=baseSource.value,path=basePath.value.trim();
+          if(source==="local"&&!path.startsWith("/"))throw Error("Укажите абсолютный путь к оригинальному образу Ubuntu.");
+          progress.textContent="Подготовка и проверка образа Ubuntu…";
+          const ready=await api("qemu-base-prepare","",source==="local"?{source,path}:{source});
+          if(ready.verified!==true||ready.image_ready!==true)throw Error("Не удалось подтвердить подготовку образа.");
+          progress.textContent="Создание VM…";
+        }
         if(globalProjects()&&!catalog.project_groups_active){await api("project-groups-init");}
         const configured=!!environment&&management.checked;
-        await apply(configured?"qemu-create-configured":"qemu-create","lyra-qemu-"+suffix.value,{...h.get(),disk_gib:size.valueAsNumber,network:"offline",...(supported?{ssh:management.checked}:{}),projects:m?m.get():globalMounts(),...(configured?{environment}:{})});
+        if(requestedPaseo&&(!paseoFirst.checked||!canPaseoFirst()))throw Error("Параметры подготовки Paseo изменились. Проверьте форму и повторите создание.");
+        await apply(configured?"qemu-create-configured":"qemu-create","lyra-qemu-"+suffix.value,{...h.get(),disk_gib:size.valueAsNumber,network:"offline",...(supported?{ssh:management.checked}:{}),projects:selectedMounts(),...(configured?{environment}:{}),...(requestedPaseo?{paseo_first_boot:true}:{})});
       },false,true));
     return [card(head("Локальные VM"),text("Ubuntu · без прямого выхода в сеть · UTC"),create),
       ...(catalog.qemu.errors||[]).map(e=>card(head(e.name),text(e.error))),
       ...catalog.qemu.vms.map(vmCard)];
+  }
+  function paseoFirstBootStatus(vm){
+    const state=vm.preferences?.paseo_first_boot?.state;
+    const labels={
+      pending:"Paseo: ожидает подготовки при первом запуске. Runtime выполнит подготовку один раз.",
+      staged:"Paseo: пакеты подготовлены. Демон не запущен, аккаунты и провайдеры не настроены.",
+      failed:"Paseo: подготовка при первом запуске не выполнена. Автоматического повтора не будет.",
+      ambiguous:"Paseo: результат подготовки не подтверждён. Автоматического повтора не будет; проверьте состояние вручную."
+    };
+    return typeof state==="string"&&Object.hasOwn(labels,state)?text(labels[state]):null;
+  }
+  function paseoStageCard(vm){
+    const cap=catalog.qemu.capabilities;
+    if(cap?.paseo_package_stage!==true)return null;
+    const supported=cap.local_ssh===true;
+    const running=vm.state==="Running"&&vm.console===true;
+    const isolated=vm.network==="offline"&&!vm.approved_proxy&&Array.isArray(vm.mounts)&&vm.mounts.length===0;
+    const eligible=supported&&running&&isolated&&vm.preferences?.paseo_first_boot?.state!=="pending";
+    let sshReady=eligible&&vm.local_ssh?.state==="ready";
+    const message=text(vm.preferences?.paseo_first_boot?.state==="pending"?"Подготовку первого запуска выполняет Runtime.":sshReady?"Локальное SSH готово.":"Для подготовки подтвердите готовность локального SSH.");
+    let stage;
+    const verify=button("Проверить SSH для Paseo",async()=>{
+      sshReady=false;stage.disabled=true;
+      const reply=await api("qemu-ssh-info",vm.name,{verify:true});
+      sshReady=!!verifiedLocalSsh(reply,true,supported,vm.name);
+      stage.disabled=!sshReady;
+      message.textContent=sshReady?"Локальное SSH готово.":"Локальное SSH пока не подтверждено.";
+    },!eligible||!vm.local_ssh||!["pending","ready"].includes(vm.local_ssh.state));
+    stage=button("Подготовить пакеты Paseo",async()=>{
+      if(!eligible||!sshReady)return;
+      if(!window.confirm("Подготовить проверенные локальные пакеты Paseo в VM «"+vmTitle(vm.name)+"»? Демон и провайдеры не запускаются и не настраиваются. Интернет VM не включается."))return;
+      stage.disabled=true;verify.disabled=true;sshReady=false;
+      message.textContent="Подготовка пакетов…";
+      try{
+        const opened=await api("qemu-console-open",vm.name);
+        if(typeof opened?.terminal!=="string"||!/^[a-f0-9]{32}$/.test(opened.terminal))throw Error("Не подтверждён текущий сеанс VM.");
+        const result=await api("qemu-paseo-stage",vm.name,{terminal:opened.terminal});
+        if(result?.state!=="staged"||result.version!=="0.22.4"||result.arch!=="arm64"||result.daemon_started!==false||result.provider_configured!==false)
+          throw Error("Runtime не подтвердил безопасную подготовку пакетов Paseo.");
+        message.textContent="Пакеты Paseo "+result.version+" подготовлены. Демон не запущен, провайдеры не настроены.";
+      }catch(error){
+        message.textContent="Подготовка не подтверждена. Обновите список VM перед повторным ручным запуском.";
+        throw error;
+      }
+    },!eligible||!sshReady,true);
+    return disclosure("Подготовка Paseo",text("Кэш пакетов сначала должен быть импортирован проверяемой офлайн-командой CLI. Подготовка только копирует и размещает закреплённые пакеты в запущенной изолированной VM; не запускает демон и не настраивает аккаунты или провайдеры."),
+      text(isolated?"Требуется запущенная VM с доступной консолью и подтверждённым локальным SSH.":"Доступно только при отключённой сети VM и без подключённых папок."),
+      group(verify,stage),message);
   }
   function managementCard(vm){
     const supported=catalog.qemu.capabilities?.local_ssh===true,x=vm.local_ssh;
@@ -1549,7 +1637,7 @@ function launch() {
     previewInput.addEventListener("input",changed);
     const examples=el("div",{class:"vm-filter-preview"},el("div",{},el("small",{},"До фильтра"),before),el("div",{},el("small",{},"После фильтра"),after));
     syncMode();
-    return el("div",{class:"vm-isolation-section"},head("Lyra Filter"),field("Обработка данных",mode),field("Что обрабатывать",scope),modeHint,scopeHint,
+    return el("div",{class:"vm-isolation-section"},head("relyra Filter"),field("Обработка данных",mode),field("Что обрабатывать",scope),modeHint,scopeHint,
       ...(isNew?[text("Начальные настройки. До сохранения действует стандартное скрытие приватных данных.")]:[]),
       categories,
       el("div",{class:"project-row"},head("Свои правила"),el("span",{class:"project-spacer"}),projectIcon("+","Добавить правило",()=>addRow())),
@@ -1639,7 +1727,7 @@ function launch() {
     const title=el("div",{class:"vm-card-heading"},head(vmTitle(n)),powerControls(vm));
     return card(title,text((running?(vm.ready?"Запущена и готова":"Запущена"):stopped?"Остановлена":vm.state)+" · "+vm.cpus+" CPU · "+(vm.memory_mib/1024)+" ГиБ RAM · "+(vm.disk_gib??"?")+" ГиБ"),
       networkCheck(vm),...((vm.sync_errors||[]).map(text)),
-      settings,persistent?isolationCard(vm):proxyCard(vm),vmProposalCard(vm),managementCard(vm),disclosure("Рабочие деревья Git",text("Создаются из HEAD проекта с правом записи. Запись в реестре не означает, что каталог уже подключён в VM."),
+      settings,persistent?isolationCard(vm):proxyCard(vm),vmProposalCard(vm),managementCard(vm),paseoFirstBootStatus(vm),paseoStageCard(vm),disclosure("Рабочие деревья Git",text("Создаются из HEAD проекта с правом записи. Запись в реестре не означает, что каталог уже подключён в VM."),
         button("Показать реестр",list),tree,field("Исходный проект",base),button("Создать worktree",async()=>{await api("worktree-create",n,{project:base.value});await list();},!stopped||!base.value||!sshStateKnown)),
       button("Открыть консоль VM",()=>openConsole(n,display),!running||!vm.console),display);
   }
@@ -1762,16 +1850,29 @@ function launch() {
       ...(catalog.qemu?.capabilities?.dispatch_queue?catalog.projects.filter(p=>p.shared).map(dispatchPanel):[]),
       card(head("MCP: проверка плана владельцем"),text(available?"Предварительная проверка аргументов. Одноразовый вызов доступен только для отдельно подключённого локального endpoint; сетевые серверы и запуск команд Runtime не поддерживает.":"Включите отдельный доверенный MCP-каталог Runtime для проверки деклараций."),button("Открыть проверку плана",form,!available),review)];
   }
+  function updatePage(){
+    const u=releaseUpdate;
+    if(u?.state==="unenrolled")return [card(head("Обновления relyra"),text("Ключ релизов ещё не настроен. Подключение доверенного публичного ключа выполняется один раз владельцем в терминале после чистой остановки Runtime."),text("Автоматические загрузки выключены."))];
+    if(u?.state!=="enrolled" || typeof u.automatic!=="boolean" ||
+      ![u.current,u.highest].every(v=>typeof v==="string"&&/^\d+\.\d+\.\d+$/.test(v)))
+      return [card(head("Обновления relyra"),text("Проверенные настройки обновления недоступны для этой установки."))];
+    return [card(head("Обновления relyra"),text("Установленная версия: "+u.current),
+      ...(u.current!==u.highest?[text("Последняя установленная версия до отката: "+u.highest)]:[]),
+      text(u.automatic?"Автообновление включено":"Автообновление выключено"),
+      text("Проверка подписанного релиза GitHub и установка выполняются только перед следующим запуском Runtime, когда все VM остановлены. Текущая сессия и данные VM не изменяются."),
+      button(u.automatic?"Выключить автообновление":"Включить автообновление",()=>apply("release-auto-configure","",{enabled:!u.automatic},
+        u.automatic?null:"Разрешить автоматически проверять подписанные релизы GitHub и устанавливать обновления relyra перед запуском Runtime?"),false,!u.automatic))];
+  }
   function render(imported=null){
     renderRevision++;
     clearProxyReview();clearProxyReview=()=>{};clearManagement();closeConsole();nav.replaceChildren(...Object.entries(tabs).map(([k,v])=>el("button",{type:"button",class:"nav"+(tab===k?" active":""),onclick:()=>act(()=>load(k))},v)));
-    title.textContent=tab==="projects"?"Проекты":tabs[tab];crumb.textContent="Lyra Runtime / "+tabs[tab];
+    title.textContent=tab==="projects"?"Проекты":tabs[tab];crumb.textContent="relyra Runtime / "+tabs[tab];
     content.replaceChildren(...(!owner?[card(head("Нужна ссылка владельца"),text("Откройте полную ссылку, напечатанную в терминале при запуске Runtime."))]:
-      !catalog?[text("Загрузка каталога…")]:tab==="projects"?projectPage(imported):tab==="vms"?vmPage():tab==="host"?hostShellPage(imported):tab==="approvals"?approvalsPage():paseoPage()));
+      !catalog?[text("Загрузка каталога…")]:tab==="projects"?projectPage(imported):tab==="vms"?vmPage():tab==="host"?hostShellPage(imported):tab==="approvals"?approvalsPage():tab==="updates"?updatePage():paseoPage()));
     if(imported)document.getElementById?.("vm-shell-import-"+imported.context.project)?.scrollIntoView?.({block:"start"});
     for(const b of nav.children)b.disabled=!owner;
   }
-  page.replaceChildren(el("div",{class:"layout"},el("aside",{},el("div",{class:"brand"},el("span",{class:"mark"},"◇"),el("div",{},"Lyra",el("small",{},"Runtime"))),el("div",{class:"section-label"},"РАБОЧЕЕ ПРОСТРАНСТВО"),nav),el("main",{},
+  page.replaceChildren(el("div",{class:"layout"},el("aside",{},el("div",{class:"brand"},el("span",{class:"mark"},"◇"),el("div",{},"relyra",el("small",{},"Runtime"))),el("div",{class:"section-label"},"РАБОЧЕЕ ПРОСТРАНСТВО"),nav),el("main",{},
     el("header",{class:"clean-top"},crumb,button("Обновить",()=>load(),!owner)),el("div",{class:"intro"},title),status,progress,content)));
   render();if(owner)act(()=>load());
 }

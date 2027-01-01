@@ -179,6 +179,10 @@ impl TrustDirectory {
         let Some(path) = path else {
             return Ok(None);
         };
+        #[cfg(target_os = "macos")]
+        let layout = crate::release_bundle::distribution::layout::LayoutScope::detect(root, source)?;
+        #[cfg(target_os = "macos")]
+        if layout.as_ref().is_some_and(|scope| crate::state::overlap(&path, scope.path()).unwrap_or(true)) { return Err(DENIED); }
         if home.starts_with(&path)
             || [root, source, protected]
                 .iter()

@@ -47,6 +47,32 @@ impl Environment {
         Ok(())
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+enum PaseoPhase { Pending, Arming, Waiting, Attempting, Staged, Failed, Ambiguous }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PaseoIntent { phase: PaseoPhase, boot: Option<String>, deadline: Option<u64> }
+impl PaseoIntent {
+    fn new()->Self{Self{phase:PaseoPhase::Pending,boot:None,deadline:None}}
+    fn valid(&self)->bool {
+        let boot_valid=self.boot.as_ref().is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f')));
+        match self.phase{
+            PaseoPhase::Pending|PaseoPhase::Arming=>self.boot.is_none()&&self.deadline.is_none(),
+            PaseoPhase::Waiting|PaseoPhase::Attempting|PaseoPhase::Staged=>boot_valid&&self.deadline.is_some(),
+            PaseoPhase::Failed|PaseoPhase::Ambiguous=>self.boot.is_none()||boot_valid,
+        }
+    }
+    fn interrupted(&mut self)->bool {
+        if matches!(self.phase,PaseoPhase::Arming|PaseoPhase::Attempting){self.phase=PaseoPhase::Ambiguous;true}else{false}
+    }
+    fn public(&self)->Value{
+        json!({"state":match self.phase{
+            PaseoPhase::Pending|PaseoPhase::Arming|PaseoPhase::Waiting|PaseoPhase::Attempting=>"pending",
+            PaseoPhase::Staged=>"staged",PaseoPhase::Failed=>"failed",PaseoPhase::Ambiguous=>"ambiguous",
+        }})
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
@@ -64,6 +90,8 @@ pub(super) struct Entry {
     environment_error: Option<String>,
     #[serde(default)]
     environment_armed: bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    paseo_first_boot: Option<PaseoIntent>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +117,7 @@ impl Preferences {
             if !crate::vm_registry::valid_vm_name(name) {
                 return Err(Error::Invalid);
             }
+            if e.paseo_first_boot.as_ref().is_some_and(|i|!i.valid()){return Err(Error::Invalid);}
             if let Some(filter) = &e.filter {
                 filter.validate()?;
             }
@@ -117,7 +146,9 @@ impl Preferences {
         if self.entries.len() > 128 {
             return Err(Error::Invalid);
         }
-        root.write(PATH, &serde_json::to_vec(self).map_err(|_| Error::Invalid)?)
+        let raw=serde_json::to_vec(self).map_err(|_|Error::Invalid)?;
+        root.write(PATH,&raw)?;
+        root.sync_owner_preferences(&raw)
     }
     pub(super) fn prune_missing(&mut self, root: &StateRoot) -> Result<()> {
         let names = root.vm_names()?;
@@ -141,6 +172,7 @@ impl Preferences {
                 pending_environment: None,
                 environment_error: None,
                 environment_armed: false,
+                paseo_first_boot: None,
             });
         if e.identity != vm.dir {
             *e = Entry {
@@ -152,6 +184,7 @@ impl Preferences {
                 pending_environment: None,
                 environment_error: None,
                 environment_armed: false,
+                paseo_first_boot: None,
             };
         }
         e
@@ -166,7 +199,7 @@ impl Preferences {
             .map(|r| Route::parse(r.clone()))
             .transpose()?;
         Ok(
-            json!({"resources":e.and_then(|e|e.resources.as_ref()),"proxy":route.map(|r|r.review()["route"].clone()),"filter":e.and_then(|e|e.filter.clone()).unwrap_or_default(),"filter_configured":e.is_some_and(|e|e.filter.is_some()),"environment":e.and_then(|e|e.environment.as_ref()),"environment_pending":e.and_then(|e|e.pending_environment.as_ref()),"environment_error":e.and_then(|e|e.environment_error.as_ref()),"environment_armed":e.is_some_and(|e|e.environment_armed)}),
+            json!({"resources":e.and_then(|e|e.resources.as_ref()),"proxy":route.map(|r|r.review()["route"].clone()),"filter":e.and_then(|e|e.filter.clone()).unwrap_or_default(),"filter_configured":e.is_some_and(|e|e.filter.is_some()),"environment":e.and_then(|e|e.environment.as_ref()),"environment_pending":e.and_then(|e|e.pending_environment.as_ref()),"environment_error":e.and_then(|e|e.environment_error.as_ref()),"environment_armed":e.is_some_and(|e|e.environment_armed),"paseo_first_boot":e.and_then(|e|e.paseo_first_boot.as_ref()).map(PaseoIntent::public)}),
         )
     }
     pub(in crate::owner) fn filter_for(&self, vm: &RegisteredVm) -> Filter {
@@ -445,5 +478,121 @@ impl LocalOwner {
         }
         prefs.entry_mut(&vm).resources = None;
         prefs.save(&self.runtime.root)
+    }
+}
+
+fn paseo_now()->Result<u64>{Ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|Error::Invalid)?.as_secs())}
+impl LocalOwner {
+    /// Called only by explicitly opted-in new creation, before its first start.
+    pub(super) fn check_initial_paseo(&self,data:&Value)->Result<()> {
+        if data["ssh"]!=true || data["network"]!="offline" || data["projects"].as_array().is_none_or(|a|!a.is_empty()) {
+            return Err(Error::Project("Paseo first boot requires isolated offline VM and local SSH"));
+        }
+        let skills=self.runtime.root.read("skills/registry.json")?;
+        if !lyra_runtime_core::skill_registry_schema::enabled_ids(skills.as_deref())?.is_empty(){
+            return Err(Error::Project("Disable enabled skills before isolated Paseo first boot"));
+        }
+        crate::release_bundle::paseo_pack::Pack::cached(&self.runtime.root)?;
+        Ok(())
+    }
+    pub(super) fn stage_initial_paseo(&mut self,name:&str)->Result<()> {
+        let record=self.runtime.pool.pool().admitted(name)?;
+        let mut prefs=Preferences::load(&self.runtime.root)?;
+        let entry=prefs.entry_mut(&record);
+        if entry.paseo_first_boot.is_some(){return Err(Error::Invalid);}
+        entry.paseo_first_boot=Some(PaseoIntent::new());
+        prefs.save(&self.runtime.root)
+    }
+    /// Durable pre-launch claim. Alternative network/proposal/restart paths
+    /// consume the once-only intent without touching the guest.
+    pub(super) fn begin_paseo_boot(&mut self,name:&str,eligible:bool)->Result<bool>{
+        let record=self.runtime.pool.pool().record(name)?;
+        let mut prefs=Preferences::load(&self.runtime.root)?;
+        let Some(old)=prefs.entry(record).and_then(|e|e.paseo_first_boot.as_ref()) else{return Ok(false)};
+        if old.phase!=PaseoPhase::Pending {return Ok(false);}
+        let intent=prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap();
+        intent.phase=if eligible {PaseoPhase::Arming}else{PaseoPhase::Failed};
+        prefs.save(&self.runtime.root)?;Ok(eligible)
+    }
+    pub(super) fn finish_paseo_boot(&mut self,name:&str,armed:bool)->Result<()>{
+        if !armed{return Ok(());}
+        let terminal=self.runtime.pool.terminal(name).ok();
+        let record=self.runtime.pool.pool().record(name)?;
+        let mut prefs=Preferences::load(&self.runtime.root)?;
+        let intent=prefs.entry_mut(record).paseo_first_boot.as_mut().ok_or(Error::Invalid)?;
+        if intent.phase!=PaseoPhase::Arming{return Err(Error::Invalid);}
+        intent.boot=terminal;
+        if intent.boot.is_some(){intent.deadline=Some(paseo_now()?.checked_add(180).ok_or(Error::Invalid)?); }
+        intent.phase=if intent.boot.is_some(){PaseoPhase::Waiting}else{PaseoPhase::Ambiguous};
+        prefs.save(&self.runtime.root)
+    }
+    pub(super) fn cancel_waiting_paseo(&mut self,name:&str)->Result<()>{
+        let record=self.runtime.pool.pool().record(name)?;
+        let mut prefs=Preferences::load(&self.runtime.root)?;
+        if prefs.entry(record).and_then(|e|e.paseo_first_boot.as_ref()).is_some_and(|i|i.phase==PaseoPhase::Waiting){
+            prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().phase=PaseoPhase::Failed;
+            prefs.save(&self.runtime.root)?;
+        }
+        Ok(())
+    }
+    pub(super) fn paseo_manual_allowed(&self,name:&str)->Result<bool>{
+        let record=self.runtime.pool.pool().record(name)?;
+        let prefs=Preferences::load(&self.runtime.root)?;
+        Ok(!prefs.entry(record).and_then(|e|e.paseo_first_boot.as_ref()).is_some_and(|i|matches!(i.phase,PaseoPhase::Arming|PaseoPhase::Waiting|PaseoPhase::Attempting)))
+    }
+    pub(super) fn process_pending_paseo(&mut self)->Result<()> {
+        let mut prefs=Preferences::load(&self.runtime.root)?;
+        let candidates=prefs.entries.iter().filter_map(|(name,e)|
+            e.paseo_first_boot.as_ref().filter(|i|matches!(i.phase,PaseoPhase::Arming|PaseoPhase::Waiting|PaseoPhase::Attempting))
+                .map(|i|(name.clone(),e.identity,i.clone()))).collect::<Vec<_>>();
+        for (name,identity,intent) in candidates {
+            let Ok(record)=self.runtime.pool.pool().record(&name) else{continue};
+            if record.dir!=identity{continue;}
+            if matches!(intent.phase,PaseoPhase::Arming|PaseoPhase::Attempting) {
+                // A previous launch/attempt may have crossed a crash or
+                // publication boundary. Never guess its outcome or retry.
+                prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().interrupted();
+                prefs.save(&self.runtime.root)?;continue;
+            }
+            let terminal=self.runtime.pool.terminal(&name).ok();
+            let record=self.runtime.pool.pool().record(&name)?;
+            let now=paseo_now()?;
+            if terminal!=intent.boot || intent.deadline.is_none_or(|d|now>=d||d.saturating_sub(now)>180) {
+                prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().phase=PaseoPhase::Failed;
+                prefs.save(&self.runtime.root)?;continue;
+            }
+            if self.runtime.pool.clean_ssh_info(&name).ok().and_then(|v|v["local_ssh"]["state"].as_str().map(str::to_owned)).as_deref()!=Some("ready") {continue;}
+            if self.runtime.pool.clean_paseo_scope(&name,terminal.as_deref().ok_or(Error::Invalid)?).is_err(){
+                let record=self.runtime.pool.pool().record(&name)?;
+                prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().phase=PaseoPhase::Failed;
+                prefs.save(&self.runtime.root)?;continue;
+            }
+            let record=self.runtime.pool.pool().record(&name)?;
+            // Reserve attempt durably BEFORE the fixed adapter reads/cache
+            // transfers anything. Failure thereafter may have staged files.
+            prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().phase=PaseoPhase::Attempting;
+            prefs.save(&self.runtime.root)?;
+            let result=self.runtime.pool.clean_stage_paseo(&name,terminal.as_deref().ok_or(Error::Invalid)?);
+            let record=self.runtime.pool.pool().record(&name)?;
+            prefs.entry_mut(record).paseo_first_boot.as_mut().unwrap().phase=if result.is_ok(){PaseoPhase::Staged}else{PaseoPhase::Ambiguous};
+            prefs.save(&self.runtime.root)?;
+            break; // At most one bounded package stage per owner tick.
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod paseo_first_boot_tests {
+    use super::*;
+    #[test] fn exact_phases_and_private_generation(){
+        let mut i=PaseoIntent::new();assert!(i.valid());assert_eq!(i.public(),json!({"state":"pending"}));
+        i.phase=PaseoPhase::Waiting;assert!(!i.valid());
+        i.boot=Some("ab".repeat(16));i.deadline=Some(100);assert!(i.valid());assert_eq!(i.public(),json!({"state":"pending"}));
+        i.phase=PaseoPhase::Attempting;assert!(i.valid());
+        let raw=serde_json::to_vec(&i).unwrap();let mut restored:PaseoIntent=serde_json::from_slice(&raw).unwrap();
+        assert!(restored.interrupted());assert_eq!(restored.public(),json!({"state":"ambiguous"}));assert!(!restored.interrupted());
+        i.phase=PaseoPhase::Arming;i.boot=None;i.deadline=None;assert!(i.valid());assert!(i.interrupted());
+        i.boot=Some("ab".repeat(16));i.deadline=Some(100);
+        i.phase=PaseoPhase::Staged;assert_eq!(i.public(),json!({"state":"staged"}));
     }
 }

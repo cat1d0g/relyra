@@ -135,7 +135,7 @@ pub(super) fn write(guard: &SupervisorLock, marker: &File, boot: &Boot) -> io::R
 
 // State may have another native owner even when the supervisor lock is free.
 // Keep the same independently validated writer lock during cleanup.
-fn owner_lock(guard: &SupervisorLock) -> io::Result<File> {
+pub(super) fn owner_lock(guard: &SupervisorLock) -> io::Result<File> {
     let name = c".owner-state.lock";
     let f = openat(&guard.dir, name, libc::O_RDWR | libc::O_NONBLOCK)?;
     if !matches_at(&guard.dir, name, &f)? {

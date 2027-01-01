@@ -1,1 +1,1 @@
-{"id":"lyra-rust-mcp-catalog","name":"Lyra MCP","description":"Owner-selected MCP manifest catalog, without discovery or invocation.","requirements":{"paseo":">=0.22.3"}}
+{"id":"lyra-rust-mcp-catalog","name":"relyra MCP","description":"Owner-selected MCP manifest catalog, without discovery or invocation.","requirements":{"paseo":">=0.22.3"}}

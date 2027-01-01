@@ -362,11 +362,11 @@ export function NativeSidebar({theme,navigation,active}:PluginSidebarViewProps,{
   return <View nativeID="lyra-native-sidebar" style={{flex:1,minHeight:0,position:"relative"}}>
     <View style={{padding:10,gap:8}}>
       <View style={{flexDirection:"row",alignItems:"center",gap:3}}>
-        <Text style={{flex:1,fontSize:13,fontWeight:"600",color:c.foreground}}>Lyra</Text>
+        <Text style={{flex:1,fontSize:13,fontWeight:"600",color:c.foreground}}>relyra</Text>
         {action("Обновить список","RefreshCw",()=>setRevision(v=>v+1))}
       </View>
       <Pressable accessibilityRole="button" onPress={()=>createFor()} style={{flexDirection:"row",alignItems:"center",gap:7,padding:8,borderRadius:7,backgroundColor:c.surface2}}><Icon name="Plus" size={15} color={c.foreground}/><Text style={{fontSize:13,color:c.foreground}}>Новый чат</Text></Pressable>
-      <View style={{flexDirection:"row",alignItems:"center",gap:5,paddingHorizontal:7,borderRadius:7,backgroundColor:c.surface2}}><Icon name="Search" size={14} color={c.foregroundMuted}/><TextInput value={search} onChangeText={setSearch} placeholder="Поиск чатов" accessibilityLabel="Поиск чатов Lyra" style={{flex:1,minWidth:0,paddingVertical:7,color:c.foreground,fontSize:12}}/></View>
+      <View style={{flexDirection:"row",alignItems:"center",gap:5,paddingHorizontal:7,borderRadius:7,backgroundColor:c.surface2}}><Icon name="Search" size={14} color={c.foregroundMuted}/><TextInput value={search} onChangeText={setSearch} placeholder="Поиск чатов" accessibilityLabel="Поиск чатов relyra" style={{flex:1,minWidth:0,paddingVertical:7,color:c.foreground,fontSize:12}}/></View>
       <Text style={{color:c.foregroundMuted,fontSize:11}}>{online.length} онлайн · {hosts.length} VM</Text>
       {operationRows.active.length>0&&<View style={{flexDirection:'row',alignItems:'center',gap:5}}><ActivityIndicator size={10} color={c.foregroundMuted}/><Text style={{color:c.foregroundMuted,fontSize:10}}>Операций: {operationRows.active.length} · в очереди {operationRows.active.filter(j=>j.state==='queued').length}</Text></View>}
       {!!notice&&<Text style={{color:c.foregroundMuted,fontSize:11}}>{notice.text}</Text>}
