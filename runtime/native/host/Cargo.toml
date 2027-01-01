@@ -1,0 +1,27 @@
+[package]
+name = "lyra-runtime"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+lyra-runtime-core = { path = "../core" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "=0.10.9"
+getrandom = "=0.2.17"
+subtle = "=2.6.1"
+bytes = "=1.12.1"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+# Owner-selected ZIP packages: only stored/DEFLATE, pure-Rust miniz backend.
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["miniz_oxide"] }
+
+[workspace]
+resolver = "2"

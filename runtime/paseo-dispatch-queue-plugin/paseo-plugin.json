@@ -1,0 +1,1 @@
+{"id":"lyra-rust-dispatch-queue","name":"Lyra Dispatch","description":"Owner-confirmed local Paseo handoffs from the Rust queue.","requirements":{"paseo":">=0.22.3"}}

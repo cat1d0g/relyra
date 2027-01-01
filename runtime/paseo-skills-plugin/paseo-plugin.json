@@ -1,0 +1,1 @@
+{"id":"lyra-rust-skills","name":"Lyra Skills","description":"Private owner-managed skill catalog for the native Rust Runtime.","requirements":{"paseo":">=0.22.3"}}

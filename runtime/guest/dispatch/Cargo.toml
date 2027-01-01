@@ -1,0 +1,18 @@
+[package]
+name = "lyra-dispatch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

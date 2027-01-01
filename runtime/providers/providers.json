@@ -1,0 +1,26 @@
+{
+  "arm64": {
+    "codex": {
+      "version": "0.179.0",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-arm64.tgz",
+      "sha512": "942f2bbbbf41aac338e4c812e460fba1160ab9c469ecaacaad23e493d58c79c3993c9d8cf4741cfd10079fb92e8ef7af4b9503406d5df9e04013102f2fd8d3ce"
+    },
+    "agy": {
+      "version": "1.6.2",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-arm/cli_linux_arm64.tar.gz",
+      "sha512": "5c5bdf9015fb5df32726e4e79d87ff19739288135281958f8c79291e2b14421283a454c3933600cc11dc0e4bc905bc62103d09df5b53046604afea968a35d05d"
+    }
+  },
+  "amd64": {
+    "codex": {
+      "version": "0.179.0",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz",
+      "sha512": "e3edec707b872f22e4c2f7ae20489f4ef05e349abe3fae98d52fdefdbe83849d3b7a0a1bb34ca37cba83b7878b82b287a868e364e6463c2ec3e84c6519604ca8"
+    },
+    "agy": {
+      "version": "1.6.2",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
+      "sha512": "97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971"
+    }
+  }
+}

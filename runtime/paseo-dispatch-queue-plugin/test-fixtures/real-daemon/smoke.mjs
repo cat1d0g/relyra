@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'; import {setTimeout as delay} from 'node:timers/promises'; import fs from 'node:fs'; import path from 'node:path'; import {pathToFileURL} from 'node:url';
+const root=process.argv[2],app=process.argv[3],nm=path.join(app,'Resources/app.asar/node_modules');
+const load=p=>import(pathToFileURL(path.join(nm,p)).href), s='@getpaseo/server/dist/server/server/';
+const configmod=await load(s+'config.js'),{createRootLogger}=await load(s+'logger.js'),{createPaseoDaemon,formatListenTarget}=await load(s+'bootstrap.js'),{BuiltinPluginLoader}=await load(s+'plugins/builtin/index.js');
+assert(process.env.HOME===path.join(root,'home')&&process.env.PASEO_HOME===path.join(root,'paseo'));
+const home=path.join(root,'paseo');
+const persisted={version:1,daemon:{listen:'127.0.0.1:0',relay:{enabled:false},enableTerminalAgentHooks:false},features:{dictation:{enabled:false},voiceMode:{enabled:false}},pluginsEnabled:true,plugins:{'lyra-rust-dispatch-queue':{source:'directory',path:path.join(root,'plugin'),enabled:true,required:true},'lyra-test-fixture':{source:'directory',path:path.join(root,'fixture'),enabled:true,required:true}},agents:{providers:Object.fromEntries(['claude','codex','copilot','opencode','pi','omp'].map(id=>[id,{enabled:false}])),resumeOnStartup:false}};
+fs.writeFileSync(path.join(home,'config.json'),JSON.stringify(persisted),{mode:0o600});
+const config=configmod.loadConfig(home);
+const logger=createRootLogger(config.log);
+let daemon,client,api;
+const projectDir=path.join(root,'work'),trust=path.join(root,'trust');
+
+try{
+ let line;
+ for(let i=0;i<100&&!line;i++){try{line=fs.readFileSync(path.join(root,'owner.log'),'utf8').split('\n').find(l=>l.startsWith('Lyra Runtime: '));}catch{}if(!line)await delay(100);}
+ assert(line,'isolated owner did not start'); const m=/^Lyra Runtime: (http:\/\/127\.0\.0\.1:\d+)#owner=([a-f0-9]{64})$/.exec(line);assert(m,'isolated owner did not start');const url=m[1],token=/name="lyra-token" content="([a-f0-9]{64})"/.exec(await(await fetch(url)).text())[1];
+ const own=async(operation,extra)=>{
+  const response=await fetch(url+'/api/project',{method:'POST',headers:{Origin:url,'X-Lyra-Token':token,'X-Lyra-Owner':m[2],'Content-Type':'application/json'},body:JSON.stringify({name:'',operation,...extra}),signal:AbortSignal.timeout(10000)});assert.equal(response.status,200,operation);return response.json();
+ };
+ const {key:project}=await own('add',{path:projectDir});await own('share-project',{project,shared:true});
+ daemon=await createPaseoDaemon(config,logger,{builtinPlugins:new BuiltinPluginLoader(root,[]),lazyTerminalWorker:true});
+ await daemon.start();const endpoint=formatListenTarget(daemon.getListenTarget());console.log('READY',endpoint);
+ const {DaemonClient}=await load('@getpaseo/client/dist/daemon-client.js');
+ client=new DaemonClient({url:'ws://'+endpoint+'/ws',clientType:'cli',clientId:'fixture-test'});
+ await client.connect();assert.equal((await client.invokePluginRpc('lyra-rust-dispatch-queue','lyra-rust.dispatch-owner-handoff',{op:'list',project:'a'.repeat(16),scope:'b'.repeat(32)})).kind,'error');
+ const {createPaseoApi}=await load('@getpaseo/client/dist/index.js');api=createPaseoApi(client);
+ const models=await api.providers.listModels('lyrafixture',{cwd:projectDir});assert.equal(models.models[0].id,'synthetic');
+ const workspace=await api.workspaces.open(projectDir);assert.equal(workspace.directory,projectDir);
+ const parent=await workspace.agents.create({config:{provider:'lyrafixture/synthetic',thinkingOptionId:'medium'},title:'Local test parent',background:false});
+ const fresh=(await parent.refresh()).agent;assert.equal(fresh.effectiveThinkingOptionId,'medium');
+ const bind=await own('dispatch-queue',{request:{op:'bind-parent',project,parent:parent.id,expected_revision:0}}),scope=bind.parent_scope.scope;
+ const rpc=q=>client.invokePluginRpc('lyra-rust-dispatch-queue','lyra-rust.dispatch-owner-handoff',q);
+ const first={op:'enqueue',project,scope,revision:bind.revision,previous:null,title:'Local SDK smoke',prompt:'In-memory task',reasoning:'medium'};
+ const {screen}=await import('./plugin/test-fixtures/real-daemon/screen.mjs');
+ const ui=await screen({load,root,client}),{enter,click}=ui;
+ enter('Project key',project);enter('Owner-approved scope',scope);await click('Обновить очередь');
+ await click('Новая дочерняя задача');enter('Название',first.title);enter('Задание',first.prompt);
+ const created=await click('Добавить без запуска');assert.equal(created.kind,'queued');assert.equal(created.task.state,'pending-handoff');
+ assert.equal((await rpc(first)).error,'stale');
+ const base={project,scope,task:created.task.id};
+ const initial=await click('Обновить очередь');
+ assert.equal((await rpc({op:'archive',...base,revision:initial.revision})).error,'stale');
+ const review=await click('Проверить выбранный родительский чат');assert.equal(review.kind,'review');assert.equal(review.route.parentId,parent.id);assert.equal(review.route.directory,projectDir);assert.equal(review.route.reasoning,'medium');
+ const result=await click('Подтвердить создание и отправку');assert.equal(result.phase,'submitted');assert.equal((await rpc({op:'confirm',...base,confirmation:review.confirmation})).error,'stale');
+ const child=api.agents.ref(result.childId),finish=await child.waitForFinish(10000);assert.equal(finish.status,'idle');assert.equal(finish.final.effectiveThinkingOptionId,'medium');assert.equal(finish.final.labels['paseo.parent-agent-id'],parent.id);assert.equal(finish.final.workspaceId,workspace.id);
+ const obs=await click('Проверить текущее состояние');assert.equal(obs.canReport,true);
+ assert.match(ui.words(),/Запрошено medium · Фактически medium/);
+ enter('Результат, который ты проверил в нативном чате','Local synthetic provider completed');
+ assert.equal((await click('Подтвердить и записать результат')).state,'completion-reported');
+ const final=await click('Обновить очередь');assert.equal(final.tasks[0].state,'completion-reported');assert.equal(final.parent_scope.active_count,0);
+ assert.match(ui.words(),/Local synthetic provider completed/);
+ await click('Следующая задача');enter('Название','Follow-up');enter('Задание','Next synthetic task');
+ const next=await click('Добавить без запуска');assert.equal(next.kind,'queued');assert.equal(next.task.previous,base.task);
+ await click('Обновить очередь');assert.equal((await click('Отозвать ожидающую задачу')).state,'cancelled');
+ await click('Обновить очередь');assert.equal((await click('В архив очереди',1)).state,'archived');
+ await click('Обновить очередь');assert.match(ui.words(),/archived/);ui.remove();
+ const ownerView=await own('dispatch-queue',{request:{op:'list',project,scope}});
+ assert.deepEqual(ownerView.tasks.map(t=>t.state),['completion-reported','archived']);
+ assert.equal(ownerView.parent_scope.active_count,0);
+ console.log('PASS REAL DAEMON/RUST UDS/DISPATCH/SYNTHETIC PROVIDER');
+}finally{await api?.dispose();await client?.close();await daemon?.stop({keepTerminals:false});}

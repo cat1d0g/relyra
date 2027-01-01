@@ -1,0 +1,20 @@
+[package]
+name = "lyra-runtime-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[features]
+default = ["host-share"]
+host-share = ["dep:serde", "dep:serde_json", "dep:sha2"]

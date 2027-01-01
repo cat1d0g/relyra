@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Lyra · Проверка региона браузера</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #14131c; color: #f6f4fb; font: 16px/1.5 system-ui,sans-serif }
+  main { max-width: 720px; margin: auto; padding: clamp(24px, 8vh, 80px) 20px }
+  header { color: #c4afff; letter-spacing: .14em; font-weight: 700; font-size: .8rem }
+  h1 { font-size: clamp(1.6rem, 5vw, 2.15rem); line-height: 1.15; margin: 16px 0 }
+  p, dt, footer { color: #beb9ce }
+  dl { border: 1px solid #403a50; border-radius: 16px; background: #211e2c; padding: 0 20px; margin: 26px 0 }
+  dl div { display: flex; justify-content: space-between; gap: 8px 20px; padding: 15px 0; flex-wrap: wrap }
+  dl div + div { border-top: 1px solid #383443 }
+  dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+  #time { color: #a4ead6 }
+  footer { font-size: .875rem }
+</style>
+<main>
+  <header>LYRA / ДИАГНОСТИКА</header>
+  <h1>Регион браузера</h1>
+  <p>Открой эту страницу в браузере внутри VM. При открытии на хосте здесь будут настройки браузера хоста.</p>
+  <noscript>Для проверки включи JavaScript.</noscript>
+  <dl>
+    <div><dt>Язык браузера</dt><dd id="language">—</dd></div>
+    <div><dt>Локаль дат</dt><dd id="locale">—</dd></div>
+    <div><dt>Часовой пояс</dt><dd id="zone">—</dd></div>
+    <div><dt>Местное время</dt><dd id="time">—</dd></div>
+    <div><dt>Формат числа</dt><dd id="number">—</dd></div>
+    <div><dt>15 января, полдень UTC</dt><dd id="january">—</dd></div>
+    <div><dt>15 июля, полдень UTC</dt><dd id="july">—</dd></div>
+  </dl>
+  <footer>Локальная проверка без сетевых запросов. Язык браузера может отличаться от языка Ubuntu. После изменения региона перезапусти браузер и открой страницу снова.</footer>
+</main>
+<script>
+  const show = (key, value) => document.getElementById(key).textContent = value || "Недоступно";
+  show("language", navigator.language);
+  const local = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"medium"});
+  const {locale, timeZone} = local.resolvedOptions();
+  show("locale", locale);
+  show("zone", timeZone);
+  show("number", new Intl.NumberFormat().format(12345.67));
+  const tick = () => show("time", local.format(new Date()));
+  tick();
+  setInterval(tick, 1000);
+  const sample = new Intl.DateTimeFormat(undefined, {hour:"numeric", minute:"numeric", timeZoneName:"shortOffset"});
+  const year = new Date().getUTCFullYear();
+  show("january", sample.format(Date.UTC(year, 0, 15, 12)));
+  show("july", sample.format(Date.UTC(year, 6, 15, 12)));
+</script>
+</html>

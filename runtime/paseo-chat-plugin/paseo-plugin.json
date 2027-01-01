@@ -1,0 +1,8 @@
+{
+  "id": "lyra-chat-preview",
+  "name": "Lyra",
+  "description": "Native Paseo sidebar for Lyra VM projects and chats.",
+  "requirements": {
+    "paseo": ">=0.22.3"
+  }
+}

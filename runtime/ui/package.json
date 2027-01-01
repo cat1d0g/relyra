@@ -1,0 +1,1 @@
+{"name":"lyra-runtime-ui","private":true,"type":"module","scripts":{"test":"node --test owner-ui.test.mjs","build":"node --check app.js"}}

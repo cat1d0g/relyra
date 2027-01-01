@@ -1,0 +1,21 @@
+{
+  "unicode_version": "16.0.0",
+  "files": {
+    "canonical.tsv": {
+      "rows": 2081,
+      "sha256": "ac391c516ff3e73163859db6b869ac7f3bb7ee1f251727ff9fc73397ccd76e8e"
+    },
+    "casefold.tsv": {
+      "rows": 1557,
+      "sha256": "2d9ad4e7eaf487a6f2444aad365b129efab81cdc6565dbe16eb6c63e0247aefd"
+    },
+    "combining.tsv": {
+      "rows": 934,
+      "sha256": "b851bdabe69d904957de19d65f04d2c93c8a364f92b175448df9e08eb5e2617f"
+    },
+    "composition.tsv": {
+      "rows": 961,
+      "sha256": "ebb80ce9e9b85263d4edc4724138fac2b311036df74010853be5a684cc5f9428"
+    }
+  }
+}
