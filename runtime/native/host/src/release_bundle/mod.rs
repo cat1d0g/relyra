@@ -3,6 +3,7 @@
 pub(crate) mod distribution;
 pub(crate) mod guest_pack;
 pub(crate) mod paseo_pack;
+pub(crate) mod netro_pack;
 
 pub(crate) mod relay;
 #[cfg(target_os = "macos")]

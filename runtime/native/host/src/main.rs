@@ -110,6 +110,8 @@ fn run() -> Result<()> {
         #[cfg(unix)]
         "guest-paseo-prepare" => release_bundle::paseo_pack::cli(args.collect())?,
         #[cfg(unix)]
+        "netro-cache-prepare" => release_bundle::netro_pack::cli(args.collect())?,
+        #[cfg(unix)]
         "build-bundle" => release_bundle::build_local_cli(args.collect())?,
         #[cfg(unix)]
         "launch" => launcher_supervisor::local::launch(args.collect())?,

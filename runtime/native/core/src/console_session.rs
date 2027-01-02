@@ -374,6 +374,11 @@ impl ConsoleSession {
             }
         }
     }
+    /// Capture a caller-owned full-duplex stream without allocating any
+    /// process or opening filesystem paths. The caller owns transport lifetime.
+    pub fn from_owner_stream(socket: UnixStream) -> io::Result<Self> {
+        Self::from_stream(socket)
+    }
     fn from_stream(socket: UnixStream) -> io::Result<Self> {
         socket.set_nonblocking(false)?;
         let read_socket = socket.try_clone()?;

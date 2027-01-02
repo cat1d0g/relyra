@@ -12,6 +12,7 @@ import {
 } from "./contracts.js";
 import {
   Card,
+  vmTitle,
   Field,
   Actions,
   Action,
@@ -44,7 +45,7 @@ export function approvalsFeatures(session) {
       }),
       feedback = slot("div", {});
     const panelRevision = session.renderRevision;
-    const label = inbox ? vm.name + " · Host Shell" : "Host Shell · запросы от VM (эксперимент)";
+    const label = inbox ? vmTitle(vm) + " · Host Shell" : "Host Shell · запросы от VM (эксперимент)";
     const introduction = feedbackText(
       "VM может передать запрос Host Shell и один раз получить подтверждённый вами статус и, по вашему выбору, короткое сообщение. Вывод команды автоматически не добавляется. Источник – непроверенный процесс VM, без привязки к чату. Запуска и прав на Mac нет. Связка действует только в этом запуске.",
     );
@@ -90,7 +91,7 @@ export function approvalsFeatures(session) {
         await verify();
         if (
           !(await ask(
-            vm.name +
+            vmTitle(vm) +
               "\nПроект: " +
               chosen.root +
               " · " +

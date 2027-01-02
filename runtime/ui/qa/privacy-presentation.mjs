@@ -139,7 +139,7 @@ try {
   ]};
   await page.goto(origin+"/index.html#owner="+owner);
   await page.getByText("Atlas",{exact:true}).waitFor();
-  await nav("Приватность");
+  await nav("Phantom");
   assert(await page.getByRole("heading",{name:"Проверка текста",exact:true}).isVisible());
   assert(await page.getByRole("button",{name:"Предпросмотр",exact:true}).isVisible());
   assert.equal(await page.locator("details.privacy-preview-fold").count(),0);

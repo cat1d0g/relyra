@@ -106,9 +106,13 @@ impl Identity {
     // Paseo service worker; never silently accept a replacement key set.
     pub(super) fn duplicate(&self) -> Result<Self> {
         self.check()?;
-        let next=Self::capture(self.state.clone(),&self.name,self.vm,self.port)?;
-        if next.signature!=self.signature || dir_id(&next.dir)?!=dir_id(&self.dir)? ||
-            !next.files.iter().zip(&self.files).all(|(a,b)|a.1==b.1) {return Err(stale());}
+        let next = Self::capture(self.state.clone(), &self.name, self.vm, self.port)?;
+        if next.signature != self.signature
+            || dir_id(&next.dir)? != dir_id(&self.dir)?
+            || !next.files.iter().zip(&self.files).all(|(a, b)| a.1 == b.1)
+        {
+            return Err(stale());
+        }
         Ok(next)
     }
     pub(in crate::qmp_registry) fn check(&self) -> Result<()> {
@@ -183,6 +187,25 @@ impl Identity {
         self.fixed_command("uname -s")
     }
     pub(in crate::qmp_registry) fn fixed_command(&self, remote: &str) -> Result<Command> {
+        let mut command = self.command_base()?;
+        command.args(["ubuntu@127.0.0.1", remote]);
+        Ok(command)
+    }
+    pub(super) fn interactive_command(&self) -> Result<Command> {
+        let mut command = self.command_base()?;
+        // A forced remote PTY; no local SSH escape commands, no forwarding,
+        // no forwarding agent/configuration supplied by the browser.
+        command.env("TERM", "xterm-256color").args([
+            "-tt",
+            "-e",
+            "none",
+            "-o",
+            "EscapeChar=none",
+            "ubuntu@127.0.0.1",
+        ]);
+        Ok(command)
+    }
+    fn command_base(&self) -> Result<Command> {
         use std::os::unix::process::CommandExt;
         self.check()?;
         let mut command = Command::new("/usr/bin/ssh");
@@ -229,8 +252,6 @@ impl Identity {
             "ControlMaster=no",
             "-o",
             "ControlPersist=no",
-            "ubuntu@127.0.0.1",
-            remote,
         ]);
         let fd = self.dir.as_raw_fd();
         // Descriptor remains owned for duration of synchronous child.

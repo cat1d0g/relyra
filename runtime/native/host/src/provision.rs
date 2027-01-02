@@ -89,11 +89,27 @@ fn render(
     checked_shares(&input["shares"])?;
     let user = user_data(input, status.map(|asset| asset.seed_write())).ok_or_else(invalid)?;
     Ok((
-        format!("instance-id: {name}\nlocal-hostname: {name}\n"),
+        format!("instance-id: {name}\nlocal-hostname: {}\n", guest_hostname(name).ok_or_else(invalid)?),
         user,
         py_json(&input["shares"]),
     ))
 }
+// The registry ID remains stable; only the real guest's default hostname
+// uses the human-chosen creation suffix.
+pub(crate) fn guest_hostname(name: &str) -> Option<&str> {
+    if !crate::vm_registry::valid_vm_name(name) { return None; }
+    let short = name.strip_prefix("lyra-qemu-")?.trim_end_matches('-');
+    (!short.is_empty()).then_some(short)
+}
+#[cfg(test)]
+#[test]
+fn guest_hostname_uses_only_validated_creation_suffix() {
+    assert_eq!(guest_hostname("lyra-qemu-demo"), Some("demo"));
+    assert_eq!(guest_hostname("lyra-qemu-demo-"), Some("demo"));
+    assert_eq!(guest_hostname("demo"), None);
+    assert_eq!(guest_hostname("lyra-qemu-demo;bad"), None);
+}
+
 fn find_executable(name: &str) -> Result<PathBuf> {
     for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
         let path = dir.join(name);

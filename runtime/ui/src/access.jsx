@@ -11,30 +11,27 @@ import {
   input,
   options,
   number,
+  vmTitle,
 } from "./components.jsx";
 export function accessFeatures(session) {
   const { api, apply, load, ask } = session;
-  function managementCard(vm) {
-    const supported = session.catalog.qemu.capabilities?.local_ssh === true,
-      x = vm.local_ssh;
-    const details = slot("div", {
-        className: "stack",
-      }),
-      running = vm.state === "Running";
-    const configured = supported && x != null && ["stopped", "pending"].includes(x.state);
+  function sshAvailable(vm) {
+    return session.catalog.qemu.capabilities?.local_ssh === true &&
+      vm.state === "Running" && ["pending", "ready"].includes(vm.local_ssh?.state);
+  }
+  function sshManagement(vm) {
+    if (!sshAvailable(vm)) return null;
+    const details = slot("div", { className: "stack vm-ssh-details" });
     async function check() {
-      const reply = await api("qemu-ssh-info", vm.name, {
-        verify: true,
-      });
-      const info = verifiedLocalSsh(reply, running, supported, vm.name);
+      const reply = await api("qemu-ssh-info", vm.name, { verify: true });
+      const info = verifiedLocalSsh(reply, vm.state === "Running",
+        session.catalog.qemu.capabilities?.local_ssh === true, vm.name);
       if (!info) {
-        details.set(
-          <p>SSH пока не подтверждён для текущего запуска. Обновите список и повторите проверку позже.</p>,
-        );
+        details.set(<p>SSH ещё не готов. Повторите проверку позже.</p>);
         return;
       }
       let active = true;
-      let timer = setTimeout(() => session.clearManagement(), 60000);
+      const timer = setTimeout(() => session.clearManagement(), 60000);
       timer.unref?.();
       session.clearManagement = () => {
         active = false;
@@ -43,86 +40,36 @@ export function accessFeatures(session) {
         session.clearManagement = () => {};
       };
       const copied = feedbackText("");
-      const copy = action(
-        "Скопировать команду SSH",
-        async () => {
-          if (!active) return;
-          try {
-            await navigator.clipboard.writeText(info.command);
-            if (active) copied.content = "Команда скопирована.";
-          } catch {
-            if (active) copied.content = "Выделите команду и скопируйте вручную.";
-          }
-        },
-        false,
-        false,
-        true,
-      );
+      const copy = action("Скопировать команду SSH", async () => {
+        if (!active) return;
+        try {
+          await navigator.clipboard.writeText(info.command);
+          if (active) copied.content = "Команда скопирована.";
+        } catch {
+          if (active) copied.content = "Выделите команду и скопируйте вручную.";
+        }
+      }, false, false, true);
       details.set(
-        <h3>Проверено в текущем запуске</h3>,
-        <p>Только локальный компьютер. Не адрес VM для телефона.</p>,
+        <small>Проверено для текущего запуска · только на этом компьютере</small>,
         <code>{info.user + "@" + info.host + ":" + info.port}</code>,
-        <code>{info.fingerprint}</code>,
-        <p>Команда для ручного запуска на этом Mac с проверенной локальной конфигурацией:</p>,
         <code>{info.command}</code>,
-        copy,
-        copied,
-        <p>{"Конфигурация: " + info.configPath + " · SSH alias: " + info.alias}</p>,
-        <p>
-          В Paseo подключение хоста выполняется вручную штатным пунктом Settings → Add host → Remote SSH.
-          Подключение Paseo и запуск агента не проверены. Прямой выход в сеть отключён, панель не регистрирует
-          хост автоматически.
-        </p>,
+        copy, copied,
+        <small title={info.fingerprint}>SSH alias: {info.alias} · {info.fingerprint}</small>,
       );
     }
+    return { button: <Action run={check} title="Проверить и показать команду для локального SSH">Команда SSH</Action>,
+      details: present(details) };
+  }
+  function legacySshEnable(vm) {
     const change = vm.ssh_change;
-    const toggle =
-      vm.state === "Stopped" &&
-      change?.enabled === false &&
-      /^[a-f0-9]{32}$/.test(change.ticket) &&
-      x === null && supported;
-    return (
-      <Fold title="Локальное SSH-управление">
-        <p>
-          {!supported
-            ? "Недоступно в текущем Runtime."
-            : configured
-              ? running
-                ? "Запрошено для этой VM; готовность проверяется отдельно."
-                : "Настроено для этой VM. Подключение только после запуска."
-              : change
-                ? "Проброс отключён. Ключи сохранены."
-                : "Не включено при создании VM."}
-        </p>
-        <p>
-          Только входящее локальное управление с компьютера. SSH не даёт прямого выхода в интернет. Ключи
-          создаются только при первоначальной настройке VM.
-        </p>
-        {present(
-          toggle ? (
-            <Action
-              run={() =>
-                apply(
-                  "qemu-local-ssh",
-                  vm.name,
-                  {
-                    enabled: true,
-                    ticket: change.ticket,
-                  },
-                  vm.name + " · Разрешить при следующих запусках проброс с 127.0.0.1 на порт 22 этой VM?",
-                )
-              }
-            >
-              Включить локальный SSH
-            </Action>
-          ) : null,
-        )}
-        <Action run={check} disabled={!configured || !running}>
-          Проверить локальное SSH
-        </Action>
-        {present(details)}
-      </Fold>
-    );
+    if (session.catalog.qemu.capabilities?.local_ssh !== true ||
+        vm.state !== "Stopped" || vm.local_ssh !== null ||
+        change?.enabled !== false || !/^[a-f0-9]{32}$/.test(change.ticket)) return null;
+    return <Action run={() => apply("qemu-local-ssh", vm.name, {
+      enabled: true, ticket: change.ticket,
+    }, vmTitle(vm) + " · Разрешить при следующих запусках проброс с 127.0.0.1 на порт 22 этой VM?")}>
+      Включить локальный SSH
+    </Action>;
   }
   function proxyCard(vm) {
     if (session.catalog.qemu.capabilities?.approved_proxy !== true) return null;
@@ -380,7 +327,7 @@ export function accessFeatures(session) {
               throw Error("Некорректная проверка прокси Runtime. Запуск не разрешён.");
             }
             const details =
-              vm.name +
+              vmTitle(vm) +
               " · " +
               route.protocol +
               " · " +
@@ -438,5 +385,5 @@ export function accessFeatures(session) {
       </Fold>
     );
   }
-  return { managementCard, proxyCard };
+  return { sshAvailable, sshManagement, legacySshEnable, proxyCard };
 }

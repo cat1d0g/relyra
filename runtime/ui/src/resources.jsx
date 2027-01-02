@@ -1,4 +1,5 @@
-import {useId,useState} from "react";
+import {useEffect,useId,useState} from "react";
+import {EnvironmentCheck} from "./environment-check.jsx";
 import {
   Glyph,
   MotionList,
@@ -37,10 +38,10 @@ function EnvironmentMetric({icon,regionFlag,label,value,title,network=false}) {
     <span className="machine-resource-text"><small>{label}</small><strong>{value}</strong></span>
   </div>;
 }
-export function IsolationDashboard({vm}) {
+export function IsolationDashboard({vm,diagnosticPanel}) {
   const session=useRuntime(),[opened,setOpened]=useState(null),networkId=useId(),environmentId=useId();
-  const [networkCheck]=useState(()=>session.networkCheck(vm));
-  const pref=vm.preferences||{}, running=vm.state==="Running", editable=running||vm.state==="Stopped";
+  const pref=vm.preferences||{}, running=vm.state==="Running", editable=vm.state==="Stopped";
+  useEffect(()=>{if(!editable)setOpened(null);},[editable]);
   const environment=pref.environment_pending||pref.environment, regions=session.catalog.qemu.regions||{};
   const region=regions[environment?.region], language=regions[environment?.language], zone=regions[environment?.timezone];
   const pending=!!pref.environment_pending;
@@ -52,7 +53,7 @@ export function IsolationDashboard({vm}) {
   const envTitle=pending?"Сохранено, ожидает применения в Ubuntu.":environment?"Последние подтверждённые настройки Ubuntu.":"Настройки ещё не подтверждены.";
   const toggle=kind=>{if(editable&&!session.busy)setOpened(current=>current===kind?null:kind);};
   const cancel=()=>{if(!session.busy)setOpened(null);};
-  const gear=(kind,label,id,enabled)=><Action className={"project-icon-button resource-gear environment-gear"+(opened===kind?" active":"")} direct run={()=>{if(enabled)toggle(kind);}} title={enabled?label:"Настройки недоступны"} aria-label={label} aria-disabled={!enabled} aria-expanded={opened===kind} aria-controls={id}><Glyph name="adjust"/></Action>;
+  const gear=(kind,label,id,enabled)=><Action className={"project-icon-button resource-gear environment-gear"+(opened===kind?" active":"")} direct run={()=>{if(enabled)toggle(kind);}} title={enabled?label:!editable?"Выключите VM, чтобы изменить настройки":"Настройки недоступны"} aria-label={label} aria-disabled={!enabled} aria-expanded={editable&&opened===kind} aria-controls={id}><Glyph name="adjust"/></Action>;
   const envAvailable=editable&&session.catalog.qemu.capabilities?.vm_environment===true;
   return <section className="machine-resource-dashboard machine-isolation-dashboard">
     <div className="machine-isolation-grid">
@@ -70,11 +71,11 @@ export function IsolationDashboard({vm}) {
       </div>
     </div>
     {pending&&<small className="environment-pending-status">{pref.environment_error?"Не удалось применить настройки окружения":"Настройки применятся при следующем запуске VM"}</small>}
-    {networkCheck}
+    {diagnosticPanel}
     {/* Keep independent drafts; neither editor's visual ghost may retain credentials. */}
     <MotionList resize items={[
-      <div key="network-settings" id={networkId} className="machine-resource-editor machine-network-editor" hidden={opened!=="network"}>{opened==="network"&&<IsolationEditor vm={vm} kind="network" onCancel={cancel}/>}</div>,
-      <div key="environment-settings" id={environmentId} className="machine-resource-editor machine-environment-editor" hidden={opened!=="environment"}>{opened==="environment"&&<IsolationEditor vm={vm} kind="environment" onCancel={cancel}/>}</div>,
+      <div key="network-settings" data-motion-key="network-settings" id={networkId} className="machine-resource-editor machine-network-editor" hidden={!editable||opened!=="network"}>{editable&&opened==="network"&&<IsolationEditor vm={vm} kind="network" onCancel={cancel}/>}</div>,
+      <div key="environment-settings" data-motion-key="environment-settings" id={environmentId} className="machine-resource-editor machine-environment-editor" hidden={!editable||opened!=="environment"}>{editable&&opened==="environment"&&<IsolationEditor vm={vm} kind="environment" onCancel={cancel}/>}</div>,
     ]}/>
   </section>;
 }
@@ -144,7 +145,7 @@ export function resourcesFeatures(session) {
           <div className="resource-editor-actions"><Action direct run={onCancel}>Отмена</Action></div>
         </div>
       );
-    const editable = vm.state === "Stopped" || vm.state === "Running";
+    const editable = vm.state === "Stopped";
     return (
       <div className="vm-isolation-section">
         <h3>Регион, язык и время</h3>
@@ -172,14 +173,14 @@ export function resourcesFeatures(session) {
       </div>
     );
   }
-  function networkCheck(vm) {
-    if (vm.state !== "Running" || session.catalog.qemu.capabilities?.vm_network_check !== true) return null;
+  function networkCheck(vm, render) {
+    if (vm.state !== "Running") return render(null,null);
+    if (session.catalog.qemu.capabilities?.vm_environment_check === true) return <EnvironmentCheck vm={vm} render={render}/>;
+    if (session.catalog.qemu.capabilities?.vm_network_check !== true) return render(null,null);
     const result = slot("span", {
       className: "vm-network-result",
     });
-    return (
-      <div className="vm-network-check">
-        <Action
+    const trigger=<Action className="project-icon-button vm-header-icon vm-diagnostic-button" title="Проверить сеть" aria-label="Проверить сеть"
           run={async () => {
             result.set("Проверяю из VM…");
             try {
@@ -198,11 +199,9 @@ export function resourcesFeatures(session) {
             }
           }}
         >
-          Проверить сеть
-        </Action>
-        {present(result)}
-      </div>
-    );
+          <Glyph name="diagnostic"/>
+        </Action>;
+    return render(trigger,<div className="vm-network-check">{present(result)}</div>);
   }
   function proxyFieldsFor(saved=null,{segmented=false,onModeChange=()=>{}}={}) {
     const modes=[["offline","Без интернета"],["proxy","Прокси"]];
@@ -252,7 +251,7 @@ export function resourcesFeatures(session) {
   function networkSettings(vm,onCancel) {
     const saved=vm.preferences?.proxy;
     const fields=proxyFieldsFor(saved);
-    const canEdit = vm.state === "Stopped" || vm.state === "Running";
+    const canEdit = vm.state === "Stopped";
     const save = action(
       "Сохранить сеть",
       async () => {

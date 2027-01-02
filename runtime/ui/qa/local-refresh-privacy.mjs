@@ -133,7 +133,7 @@ try {
   replies["global-filter-save"]={};
   await page.goto(origin+"/index.html#owner="+owner);
   await page.getByText("Atlas",{exact:true}).waitFor();
-  await nav("Приватность");
+  await nav("Phantom");
   await page.getByText("[LOCALIP4-1]",{exact:true}).waitFor();
   await click("Обновить мои данные");
   const choice=page.getByRole("combobox",{name:"Действие для локальных IP"});

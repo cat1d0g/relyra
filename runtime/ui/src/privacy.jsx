@@ -18,6 +18,7 @@ import {
   useRuntime,
   Card,
   Glyph,
+  vmTitle,
 } from "./components.jsx";
 export function privacyFeatures(session) {
   const { api, apply } = session;
@@ -442,7 +443,7 @@ export function privacyFeatures(session) {
     syncMode();
     return (
       <div className="vm-isolation-section vm-privacy">
-        {showHeading&&<h3>Приватность</h3>}
+        {showHeading&&<h3>Phantom</h3>}
         <div className="vm-privacy-caption">Фильтрация чувствительных данных в ответах Host Shell. Не меняет системные адреса, имена и права доступа.</div>
         <div className="vm-privacy-options">
           <div className="vm-privacy-setting">
@@ -630,7 +631,7 @@ export function GlobalPrivacy({headerTarget}) {
   const drop=id=>revise(old=>old.filter(r=>r.id!==id));
   async function probeMac(){
     if(!previewVm||macStatus!=="missing")return;
-    if(!await session.ask("Определить MAC для «"+(selected.preferences?.display_name||previewVm)+"»? QEMU на несколько секунд создаст изолированный адаптер без дисков, доступа к сети и запуска ОС. Адрес сохранится до обычного запуска VM."))return;
+    if(!await session.ask("Определить MAC для «"+vmTitle(selected||previewVm)+"»? QEMU на несколько секунд создаст изолированный адаптер без дисков, доступа к сети и запуска ОС. Адрес сохранится до обычного запуска VM."))return;
     await session.api("global-filter-probe-mac",previewVm,{confirm:true});
     editEpoch.current++;setResult(null);setMacRevision(n=>n+1);
   }
@@ -848,7 +849,7 @@ export function GlobalPrivacy({headerTarget}) {
     {rows.length ? <div className="privacy-inventory">
       <div className="privacy-inventory-columns"><span>Исходное значение</span><span>Действие</span>
         <div className="privacy-result-heading"><span>Результат</span>{supportsContext&&qemu.vms.length>0&&<select aria-label="VM для предпросмотра" value={previewVm} onChange={e=>chooseVm(e.target.value)}>
-          {qemu.vms.map(vm=><option key={vm.name} value={vm.name}>{vm.preferences?.display_name||vm.name}</option>)}
+          {qemu.vms.map(vm=><option key={vm.name} value={vm.name}>{vmTitle(vm)}</option>)}
         </select>}
         {canProbeMac&&<Action run={probeMac} aria-describedby="privacy-mac-note">Получить MAC</Action>}
         </div>
@@ -881,7 +882,7 @@ export function GlobalPrivacy({headerTarget}) {
     <Card className="privacy-preview-card">
       <h3>Проверка текста</h3>
       <div className="stack">
-        {previewVm&&<small>Предпросмотр для {selected.preferences?.display_name||previewVm}.</small>}
+        {previewVm&&<small>Предпросмотр для {vmTitle(selected||previewVm)}.</small>}
         <label className="field">Текст для проверки (необязательно)<textarea value={sample} maxLength={4096} placeholder="Введите свой текст или оставьте поле пустым" onChange={e=>{editEpoch.current++;setResult(null);setSample(e.target.value);}}/></label>
         <div className="privacy-preview-action"><small>Пустое поле проверит пример, ваши правила и подключённые папки выбранной VM.</small><Action run={preview}>Предпросмотр</Action></div>
         <PreviewText result={result}/>

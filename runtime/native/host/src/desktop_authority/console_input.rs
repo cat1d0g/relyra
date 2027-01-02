@@ -44,6 +44,9 @@ impl InputRequest {
     pub(crate) fn vm_name(&self) -> &str {
         &self.name
     }
+    pub(crate) fn terminal(&self) -> &str {
+        &self.terminal
+    }
     pub(crate) fn is_live_fixture_probe(&self) -> bool {
         self.text == LIVE_FIXTURE_PROBE
     }

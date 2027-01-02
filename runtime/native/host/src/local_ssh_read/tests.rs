@@ -303,3 +303,34 @@ fn owner_profile_path_must_match_retained_ssh_configuration() {
     fs::write(temp.leaf("client.conf"), b"Host invalid\n").unwrap();
     assert!(identity.owner_profile().is_err());
 }
+
+#[test]
+fn interactive_terminal_command_is_pinned_loopback_and_has_no_local_escape() {
+    let t = Temp::new();
+    let identity = t.identity();
+    let command = identity.interactive_command().unwrap();
+    assert_eq!(command.get_program(), "/usr/bin/ssh");
+    let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+    for flag in ["-tt", "EscapeChar=none", "ClearAllForwardings=yes",
+        "StrictHostKeyChecking=yes", "PermitLocalCommand=no", "IdentityAgent=none",
+        "ForwardAgent=no", "ForwardX11=no", "BatchMode=yes", "ProxyCommand=none",
+        "ProxyJump=none", "ControlMaster=no", "ControlPersist=no",
+        "UserKnownHostsFile=./known_hosts", "GlobalKnownHostsFile=/dev/null"] {
+        assert!(args.contains(&flag), "{flag}");
+    }
+    assert_eq!(args.last().copied(), Some("ubuntu@127.0.0.1"));
+    assert!(args.windows(2).any(|p| p == ["-F", "/dev/null"]));
+    assert!(args.windows(2).any(|p| p == ["-i", "./client"]));
+    assert!(args.windows(2).any(|p| p == ["-p", &t.port.to_string()]));
+}
+
+#[test]
+fn hostname_migration_is_only_validated_default_to_short_genuine_name() {
+    let cmd = default_hostname_migration("lyra-qemu-demo--").unwrap();
+    assert!(cmd.contains(r#"hostname)" = 'lyra-qemu-demo--'"#));
+    assert!(cmd.contains(r#"hostnamectl --static)" = 'lyra-qemu-demo--'"#));
+    assert!(cmd.contains("hostnamectl set-hostname 'demo'"));
+    assert!(default_hostname_migration("lyra-qemu-demo;ls").is_none());
+    assert!(default_hostname_migration("lyra-qemu--").is_none());
+    assert!(default_hostname_migration("demo").is_none());
+}

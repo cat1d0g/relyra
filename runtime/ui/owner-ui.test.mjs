@@ -48,7 +48,7 @@ test("owner panel traverses projects, stopped VM, registry and Paseo without lea
     assert(root.words.includes(project.root));
     await click("Предпросмотр файлов");assert(root.words.includes("public.txt"));
     assert.deepEqual(calls.at(-1),{operation:"preview-share",name:"",project:key,filters:{private:true,gitignore:true,lyraignore:true}});
-    await click("Виртуальные машины");assert(find("Открыть консоль VM").disabled);assert.equal([...root.all()].find(n=>n.attrs?.role==="switch").attrs["aria-checked"],"false");
+    await click("Виртуальные машины");assert(![...root.all()].some(n=>n.attrs?.["aria-label"]==="Открыть консоль VM"));assert.equal([...root.all()].find(n=>n.attrs?.role==="switch").attrs["aria-checked"],"false");
     await click("Сохранить подключения");assert.deepEqual(calls.at(-2),{operation:"qemu-configure-shares",name,projects:vm.mounts});
     await click("Сохранить ресурсы");assert.deepEqual(calls.at(-2),{operation:"qemu-configure-hardware",name,cpus:2,memory:4096,ssh:false,bridge:false});
     await click("Создать worktree");assert.deepEqual(calls.at(-2),{operation:"worktree-create",name,project:key});
@@ -89,21 +89,21 @@ test("local SSH is always requested on creation, legacy enable requires a stoppe
   globalThis.fetch=async(path,r)=>{const v=JSON.parse(r.body);calls.push(v);return Response.json(v.operation==="qemu-ssh-info"?verification:all);};
   try{
     await mountFixture();
-    const find=label=>[...root.all()].find(n=>n.tag==="button"&&n.words===label);
+    const find=label=>[...root.all()].find(n=>n.tag==="button"&&(n.words===label||n.attrs?.["aria-label"]===label));
     const click=async label=>{const b=find(label);assert(b,label);assert(!b.disabled);await b.handlers.click();};
     const checkbox=()=>[...root.all()].find(n=>n.tag==="label"&&n.words.includes("Локальное SSH-управление")&&n.children.some(c=>c.type==="checkbox"));
     await click("Виртуальные машины");
     assert.equal(checkbox(),undefined);
     await click("Сохранить ресурсы");assert.deepEqual(calls.at(-2),{operation:"qemu-configure-hardware",name,cpus:2,memory:4096,ssh:true,bridge:false});
     await click("Создать");assert.equal(calls.at(-2).ssh,true);assert.equal(calls.at(-2).network,"offline");
-    assert(find("Проверить локальное SSH").disabled);assert(!root.words.includes("ubuntu@127.0.0.1"));
+    assert(!find("Открыть консоль VM"));assert(!root.words.includes("Локальное SSH-управление"));assert(!root.words.includes("ubuntu@127.0.0.1"));
     assert(!find("Отключить локальный SSH"));
     const ticket="f".repeat(32);vm.ssh_change={ticket,enabled:true};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);
     assert(!find("Отключить локальный SSH"));assert(!calls.some(c=>c.operation==="qemu-local-ssh"&&c.enabled===false));
     vm.ssh_change.enabled=false;vm.local_ssh=null;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);await click("Включить локальный SSH");
     assert.deepEqual(calls.at(-2),{name,operation:"qemu-local-ssh",ticket,enabled:true});
-    vm.state="Running";vm.local_ssh={state:"pending"};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(!root.words.includes("ubuntu@127.0.0.1"));
-    assert(!find("Включить локальный SSH"));assert(find("Сохранить ресурсы").disabled);await click("Проверить локальное SSH");
+    vm.state="Running";vm.local_ssh={state:"ready"};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(!root.words.includes("ubuntu@127.0.0.1"));
+    assert(!find("Включить локальный SSH"));assert(find("Сохранить ресурсы").disabled);await click("Открыть консоль VM");await click("Команда SSH");
     assert.deepEqual(calls.at(-1),{operation:"qemu-ssh-info",name,verify:true});
     assert(root.words.includes("ubuntu@127.0.0.1:2222"));assert(root.words.includes("ssh -F '"+ready.config_path+"' "+name));
     let copied=null;const beforeCopy=calls.length;
@@ -111,10 +111,10 @@ test("local SSH is always requested on creation, legacy enable requires a stoppe
     try{await click("Скопировать команду SSH");assert.equal(copied,"ssh -F '"+ready.config_path+"' "+name);assert.equal(calls.length,beforeCopy);}
     finally{delete globalThis.navigator.clipboard;}
 
-    verification={local_ssh:{state:"pending"}};await click("Проверить локальное SSH");
+    verification={local_ssh:{state:"pending"}};await click("Команда SSH");
     assert(!root.words.includes("ubuntu@127.0.0.1"));assert(!root.words.includes(ready.config_path));
     all.qemu.capabilities.local_ssh=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert.equal(checkbox(),undefined);
-    assert(find("Проверить локальное SSH").disabled);
+    assert(find("Открыть консоль VM").disabled);assert(!find("Команда SSH"));
   }finally{for(const k of ["document","window","confirm","location","history","fetch"])delete globalThis[k];}
 });
 test("owner MCP plan is explicit review only, preserving exact input and one ticket",async()=>{
@@ -818,7 +818,7 @@ test("owner VM draft UI only admits explicit generation-scoped proposal operatio
   all.qemu.capabilities.vm_shell_proposals=true;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);
   const select=field("Подключённый общий проект");assert(select);assert(!select.children.some(c=>c.value===other));
   select.value=key;await click("Запустить VM с каналом запросов");assert.equal(mutations().length,0);
-  assert(confirmations.at(-1).includes(project.root));assert(confirmations.at(-1).includes(name));
+  assert(confirmations.at(-1).includes(project.root));assert(confirmations.at(-1).includes(name.replace(/^lyra-qemu-/,"")));
   allow=true;await click("Запустить VM с каналом запросов");
   assert.deepEqual(mutations(),[{operation:"qemu-shell-proposal-start",name,project:key}]);
   assert(root.words.includes("поколение 41"));assert(root.words.includes("непроверенный процесс VM"));
@@ -1284,7 +1284,7 @@ test("legacy overlapping folder shows inherited mode and no independent access s
 test("persistent VM controls: short display name, sliders, two confirmations, persistent proxy without destination form",async()=>{
  const root=new Element('div'),name='lyra-qemu-demo',calls=[];
  let confirms=[],allowed=true;
- const vm={name,state:'Running',cpus:2,memory_mib:4096,disk_gib:16,disk_allocated_bytes:3*1024**3,mounts:[],preferences:{resources:null,proxy:null},approved_proxy:null,local_ssh:null};
+ const vm={name,state:'Running',cpus:2,memory_mib:4096,disk_gib:16,disk_allocated_bytes:3*1024**3,usage:{cpu_percent:2,rss_bytes:2*1024**3},mounts:[],preferences:{resources:null,proxy:null},approved_proxy:null,local_ssh:null};
  const all={projects:[],project_groups:[],project_groups_active:true,qemu:{capabilities:{project_groups:true,persistent_vm_preferences:true,approved_proxy:true,vm_display_name:true},vms:[vm],errors:[]}};
  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:m=>{confirms.push(m);return allowed;}},fetch:async(_,r)=>{
   const req=JSON.parse(r.body);calls.push(req);
@@ -1296,7 +1296,7 @@ test("persistent VM controls: short display name, sliders, two confirmations, pe
  }});
  try{
   await mountFixture();const nodes=()=>[...root.all()];const byLabel=t=>nodes().find(n=>n.tag==='button'&&n.words===t);const click=t=>byLabel(t).handlers.click();
-  await click('Виртуальные машины');const heading=nodes().find(n=>n.className==='vm-card-heading');assert.equal(heading.children[0].words,'demo');assert.equal(heading.children[1].title,'Переименовать VM');assert(heading.children[2].words.includes('Запущена'));assert.match(root.words,/3 \/ 16\s+ГБ/);assert(!heading.words.includes('Вкл'));assert(![...heading.all()].some(n=>n.title==='Удалить VM'));assert([...heading.all()].some(n=>n.title==='Перезапустить VM'));await nodes().find(n=>n.title==='Переименовать VM').handlers.click();nodes().find(n=>n.tag==='label'&&n.words==='Новое название').children.find(n=>n.tag==='input').value='Новая VM';await click('Сохранить имя');assert.deepEqual(calls.find(c=>c.operation==='qemu-name-save'),{operation:'qemu-name-save',name,display_name:'Новая VM'});assert.equal(nodes().find(n=>n.className==='vm-card-heading').children[0].words,'Новая VM');
+  await click('Виртуальные машины');const heading=nodes().find(n=>n.className==='vm-card-heading');assert.equal(heading.children[0].words,'demo');assert.equal(heading.children[1].title,'Переименовать VM');assert(heading.children[2].words.includes('Запущена'));assert.match(root.words,/3 \/ 16\s+ГБ/);assert.match(root.words,/2 \/ 4\s+ГБ/);assert(!root.words.includes("Диск · на компьютере"));assert(!heading.words.includes('Вкл'));assert(![...heading.all()].some(n=>n.title==='Удалить VM'));assert([...heading.all()].some(n=>n.title==='Перезапустить VM'));await nodes().find(n=>n.title==='Переименовать VM').handlers.click();nodes().find(n=>n.tag==='label'&&n.words==='Новое название').children.find(n=>n.tag==='input').value='Новая VM';await click('Сохранить имя');assert.deepEqual(calls.find(c=>c.operation==='qemu-name-save'),{operation:'qemu-name-save',name,display_name:'Новая VM'});assert.equal(nodes().find(n=>n.className==='vm-card-heading').children[0].words,'Новая VM');
   assert.equal(nodes().find(n=>n.attrs?.role==='switch').attrs['aria-checked'],'true');assert(!nodes().find(n=>n.title==='Удалить VM'&&!n.disabled));
   const gear=()=>nodes().find(n=>n.attrs['aria-label']==='Настройки ресурсов');
   assert.equal(gear().title,'Выключите VM, чтобы изменить ресурсы');
@@ -1328,13 +1328,20 @@ test("network check is in the running VM header and environment/filter settings 
   }});
   try{
     await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-    await click('Виртуальные машины');await click('Проверить сеть');assert(root.words.includes('203.0.113.42'));assert.deepEqual(calls.find(x=>x.operation==="qemu-network-check"),{operation:"qemu-network-check",name});
+    await click('Виртуальные машины');await nodes().find(n=>n.title==='Проверить сеть').handlers.click();assert(root.words.includes('203.0.113.42'));assert.deepEqual(calls.find(x=>x.operation==="qemu-network-check"),{operation:"qemu-network-check",name});
     const dashboard=nodes().find(n=>n.className==='machine-isolation-grid');
     assert(dashboard.words.includes('Без интернета'));assert(dashboard.words.includes('Не задан'));
+    for(const label of ["Настройки прокси","Настройки окружения"]){
+      const lock=nodes().find(n=>n.attrs?.["aria-label"]===label);
+      assert.equal(lock.attrs["aria-disabled"],"true");
+      assert.equal(lock.title,"Выключите VM, чтобы изменить настройки");
+      await lock.handlers.click();assert.equal(lock.attrs["aria-expanded"],"false");
+    }
+    vm.state="Stopped";await click("Проекты");await click("Виртуальные машины");
     await nodes().find(n=>n.title==='Настройки окружения').handlers.click();
     const zone=nodes().filter(n=>n.tag==='label'&&n.words.startsWith('Часовой пояс')).at(-1).children.find(n=>n.tag==='select');zone.value='tokyo';
     await click('Сохранить окружение');assert.deepEqual(calls.find(x=>x.operation==="qemu-environment-save").environment,{region:"utc",language:"utc",timezone:"tokyo"});
-    assert(root.words.includes("Приватность"));
+    assert(root.words.includes("Phantom"));
     assert(nodes().find(n=>n.className==='machine-isolation-grid').words.includes('Tokyo'));
     const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==="aliases"));mode.value="aliases";await click('Сохранить фильтр');assert.equal(calls.find(x=>x.operation==="qemu-filter-save").filter.mode,"aliases");
   }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
@@ -1873,8 +1880,8 @@ test("global privacy works without VMs and saves only after explicit confirmatio
  try{
   await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==="button"&&n.words===t).handlers.click();
   const tabs=nodes().filter(n=>n.className==="nav-item").map(n=>n.words);
-  assert(tabs.indexOf("Приватность")<tabs.indexOf("Виртуальные машины"));
-  await click("Приватность");
+  assert(tabs.indexOf("Виртуальные машины")<tabs.indexOf("Phantom"));
+  await click("Phantom");
   assert(!nodes().some(n=>n.tag==="option"&&n.value==="synthetic"));
   await click("Найти мои данные");
   assert.deepEqual(nodes().filter(n=>n.placeholder==="Исходное значение").map(n=>n.value),["private-fixture","192.0.2.42"]);

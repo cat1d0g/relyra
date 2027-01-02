@@ -21,6 +21,17 @@ const STALE: Error = Error::Project("VM resource generation changed");
 const DENIED: Error = Error::Project("Project mount authorization changed");
 const UNSUPPORTED: Error = Error::Project("Unsupported offline VM configuration");
 
+struct SshTerminal {
+    ticket: String,
+    gate: ConsoleInputGate<DirectHandle>,
+    transport: crate::qmp_registry::local_ssh_read::terminal::Terminal,
+}
+impl Drop for SshTerminal {
+    fn drop(&mut self) {
+        self.gate.retire();
+    }
+}
+
 struct Serial {
     session: Arc<ConsoleSession>,
     gate: ConsoleInputGate<DirectHandle>,
@@ -30,6 +41,7 @@ pub(super) struct Resources {
     proxy: Option<Link>,
     serial: Option<Serial>,
     local_ssh: Option<CleanSsh>,
+    ssh_terminal: Option<SshTerminal>,
     paseo_link: Option<crate::qmp_registry::local_ssh_read::paseo_link::Link>,
     proposal: Option<Binding>,
 }
@@ -40,6 +52,7 @@ impl Resources {
     pub(super) fn fence_input(&mut self) {
         self.proposal.take(); // revoke and join before closing VM/transport
         self.paseo_link.take(); // close the local listener and exact SSH children before VM shutdown
+        self.ssh_terminal.take();
         if let Some(link) = &self.proxy {
             link.cancel()
         }
@@ -56,6 +69,7 @@ impl Resources {
     pub(super) fn after_reap(mut self) -> Result<()> {
         self.proposal.take();
         self.paseo_link.take();
+        self.ssh_terminal.take();
         if let Some(mut link) = self.proxy.take() {
             link.close()?;
         }
@@ -376,6 +390,7 @@ impl LivePool {
                 proxy: None,
                 serial: None,
                 local_ssh,
+                ssh_terminal: None,
                 paseo_link: None,
                 proposal: None,
             }),
@@ -500,6 +515,11 @@ impl LivePool {
                     vm.revoke_native()?;
                 }
             } else {
+                if let Some(ssh) = vm.clean.as_mut().and_then(|r| r.ssh_terminal.as_mut()) {
+                    if ssh.transport.reap_if_exited().is_err() {
+                        std::process::exit(1);
+                    }
+                }
                 self.tick_proposal(&name)?;
             }
         }
@@ -523,6 +543,103 @@ impl LivePool {
         vm.validate_native(&self.pool.store)?;
         if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
         Ok(json!({"status":if ip.is_some(){"online"}else{"unavailable"},"ip":ip.map(|i|i.to_string())}))
+    }
+    /// One explicitly requested diagnostic of the current native generation.
+    /// No state edits, provider credentials or caller-selected external targets.
+    pub(crate) fn clean_memory_usage(&mut self,name:&str)->Result<(u32,Option<u64>)>{
+        self.verify_owner()?;
+        self.reap(name)?;
+        let memory=self.pool.record(name)?.hardware.memory;
+        let Some(vm)=self.live.get(name) else { return Ok((memory,Some(0))); };
+        vm.validate_native(&self.pool.store)?;
+        let state=self.state();
+        let usage=self.pool.qmp.direct_usage(&state,&vm.handle)?;
+        self.verify_owner()?;
+        Ok((memory,usage.map(|sample|sample.rss_bytes)))
+    }
+    pub(crate) fn clean_environment_check(&mut self,name:&str)->Result<Value>{
+        use crate::owner::environment_report::{full_report,row,no_ssh_rows};
+        self.verify_owner()?;
+        if self.reap(name)? || self.pool.leases.contains_key(name){return Err(STALE);}
+        let state=self.state();
+        let vm=self.live.get(name).ok_or(Error::Project("Запустите VM для проверки окружения"))?;
+        if vm.mount_authority_lost || vm.uncertain {return Err(DENIED);}
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        let resources=vm.clean.as_ref().ok_or(STALE)?;
+        let record=self.pool.record(name)?;
+        check_record(record)?;
+        let proxy=resources.proxy.as_ref();
+        let mode=if proxy.is_some(){"proxy"}else{"offline"};
+        let proxy_url=proxy.map(|link| link.view()["guest"].as_str().map(str::to_owned).ok_or(Error::Invalid)).transpose()?;
+        if proxy_url.as_deref().is_some_and(|v| !matches!(v,"http://127.0.0.1:3128"|"socks5h://127.0.0.1:1080")){
+            return Err(Error::Invalid);
+        }
+        let mut checks=vec![
+            row("runtime_isolation","isolation","Режим изоляции Runtime","pass",
+                "QEMU: restrict=on, IPv6 выключен, bridge выключен",
+                "Проверена конфигурация текущего запуска. Это не доказательство отсутствия всех утечек трафика.","runtime"),
+        ];
+        let mut ipnet=json!({"score":null,"family":null,"checks":[]});
+        let mut ipv6="not_checked";
+        match resources.local_ssh.as_ref() {
+            None=>{
+                checks.extend(no_ssh_rows(proxy.is_some(),"Локальный SSH не настроен."));
+            }
+            Some(pin)=>match pin.verify_ready()?{
+                Readiness::Ready=>{
+                    let (measured,source,ipv6_state)=pin.environment_checks(proxy_url.as_deref())?;
+                    checks.extend(measured); ipnet=source; ipv6=ipv6_state;
+                }
+                Readiness::Unavailable=>{
+                    checks.extend(no_ssh_rows(proxy.is_some(),"SSH пока не подтверждён."));
+                }
+                Readiness::HostPinRejected=>return Err(STALE),
+            }
+        }
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        let (status,value,detail)=match proxy.map(|p|p.view()["status"].as_str().unwrap_or("").to_owned()).as_deref(){
+            Some("listening")=>("pass","Локальный канал слушает","Статус гостевого канала; доступность внешнего назначения проверяется отдельно."),
+            Some("waiting")=>("warn","Канал ещё не готов","Гостевой сервис прокси пока не подтвердил готовность."),
+            Some("closed")=>("fail","Канал закрыт","Прямой доступ не включается вместо закрытого канала."),
+            Some(_)=>("unknown","Не удалось подтвердить","Неизвестный статус прокси."),
+            None=>("na","Без интернета","У текущего запуска нет канала прокси."),
+        };
+        checks.insert(1,row("proxy_channel","proxy","Канал прокси",status,value,detail,"runtime"));
+        full_report(mode,checks,ipnet,ipv6)
+    }
+    /// Explicit optional lookup for personal technical diagnostics; does not
+    /// send arbitrary user-entered IPs or return a score or provider verdict.
+    pub(crate) fn clean_ip_intelligence_check(&mut self,name:&str)->Result<Value>{
+        self.verify_owner()?;
+        if self.reap(name)? || self.pool.leases.contains_key(name){return Err(STALE);}
+        let state=self.state();
+        let vm=self.live.get(name).ok_or(Error::Project("Запустите VM для проверки IP"))?;
+        if vm.mount_authority_lost || vm.uncertain {return Err(DENIED);}
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        check_record(self.pool.record(name)?)?;
+        let resources=vm.clean.as_ref().ok_or(STALE)?;
+        let Some(link)=resources.proxy.as_ref() else{
+            return Ok(json!({"version":1,"mode":"offline","checks":[]}));
+        };
+        let view=link.view();
+        if view["status"]!="listening" {return Err(Error::Project("Канал прокси не готов"));}
+        let proxy=view["guest"].as_str().filter(|v|matches!(*v,"http://127.0.0.1:3128"|"socks5h://127.0.0.1:1080")).ok_or(Error::Invalid)?;
+        let pin=resources.local_ssh.as_ref().ok_or(Error::Project("Локальный SSH не настроен"))?;
+        match pin.verify_ready()? {
+            Readiness::Ready=>{},
+            Readiness::Unavailable=>return Err(Error::Project("SSH пока не готов")),
+            Readiness::HostPinRejected=>return Err(STALE),
+        }
+        let checks=pin.ip_intelligence_check(proxy)?;
+        vm.validate_native(&self.pool.store)?;
+        if link.view()["status"]!="listening" || !self.pool.qmp.direct_status(&state,&vm.handle)?.eq_ignore_ascii_case("running"){return Err(STALE);}
+        if checks.iter().any(|r| r["category"]!="external_ip" || r["source"]!="external") {return Err(Error::Invalid);}
+        // Reuse strict row validation, discard the scoring projection entirely.
+        let checked=crate::owner::environment_report::report("proxy",checks)?;
+        Ok(json!({"version":1,"mode":"proxy","checks":checked["checks"]}))
     }
     pub(crate) fn clean_paseo_scope(&mut self,name:&str,generation:&str)->Result<()> {
         self.verify_owner()?;
@@ -673,6 +790,70 @@ impl LivePool {
         }
     }
 
+    pub(crate) fn clean_ssh_terminal_open(&mut self, name: &str) -> Result<String> {
+        self.verify_owner()?;
+        if self.reap(name)? || self.pool.leases.contains_key(name) {
+            return Err(STALE);
+        }
+        let state = self.state();
+        let owner = self.clean_console_owner.clone().ok_or(STALE)?;
+        let vm = self.live.get_mut(name).ok_or(STALE)?;
+        if vm.mount_authority_lost || vm.uncertain {
+            return Err(DENIED);
+        }
+        vm.validate_native(&self.pool.store)?;
+        if !self.pool.qmp.direct_status(&state, &vm.handle)?.eq_ignore_ascii_case("running") {
+            return Err(STALE);
+        }
+        let pin = vm.clean.as_ref().and_then(|res| res.local_ssh.as_ref()).ok_or(Error::Project("Локальный SSH не включён"))?;
+        match pin.verify_ready()? {
+            Readiness::Ready => {},
+            Readiness::Unavailable => return Err(Error::Project("SSH ещё не готов. Дождитесь загрузки VM.")),
+            Readiness::HostPinRejected => return Err(STALE),
+        }
+        pin.shorten_default_hostname(name)?;
+        let ticket = crate::toolchain_registry::nonce()?;
+        let transport = pin.open_terminal()?;
+        if !self.pool.qmp.direct_status(&state, &vm.handle)?.eq_ignore_ascii_case("running") {
+            return Err(STALE);
+        }
+        vm.validate_native(&self.pool.store)?;
+        let gate = ConsoleInputGate::new(owner, true, name.to_owned(), ticket.clone(),
+            vm.handle.clone(), transport.session().clone())?;
+        let res = vm.clean.as_mut().ok_or(STALE)?;
+        // Only one SSH terminal per VM; replacing retires the exact stale child/ticket.
+        res.ssh_terminal = Some(SshTerminal { ticket: ticket.clone(), gate, transport });
+        Ok(ticket)
+    }
+    pub(crate) fn clean_ssh_terminal_close(&mut self, name: &str, ticket: &str) -> Result<()> {
+        self.verify_owner()?;
+        if self.reap(name)? { return Err(STALE); }
+        let vm = self.live.get_mut(name).ok_or(STALE)?;
+        let res = vm.clean.as_mut().ok_or(STALE)?;
+        if res.ssh_terminal.as_ref().is_none_or(|s| s.ticket != ticket) {
+            return Err(STALE);
+        }
+        res.ssh_terminal.take();
+        Ok(())
+    }
+    pub(crate) fn clean_terminal_snapshot(&mut self, name: &str, ticket: &str, cursor: u64) -> Result<Snapshot> {
+        self.verify_owner()?;
+        if self.reap(name)? { return Err(STALE); }
+        let vm = self.live.get(name).ok_or(STALE)?;
+        if ticket == vm.terminal {
+            return self.console_snapshot(name, ticket, cursor);
+        }
+        vm.validate_native(&self.pool.store)?;
+        if vm.mount_authority_lost || vm.uncertain ||
+            !self.pool.qmp.direct_status(&self.pool.store.state, &vm.handle)?.eq_ignore_ascii_case("running")
+        {
+            return Err(STALE);
+        }
+        let ssh = vm.clean.as_ref().and_then(|r| r.ssh_terminal.as_ref())
+            .filter(|s| s.ticket == ticket).ok_or(STALE)?;
+        Ok(ssh.transport.session().snapshot(cursor)?)
+    }
+
     pub(crate) fn prepare_clean_input(
         &mut self,
         request: InputRequest,
@@ -694,11 +875,14 @@ impl LivePool {
         {
             return Err(STALE);
         }
-        let serial = vm
-            .clean
-            .as_ref()
-            .and_then(|r| r.serial.as_ref())
-            .ok_or(STALE)?;
+        let resources = vm.clean.as_ref().ok_or(STALE)?;
+        if let Some(ssh) = resources.ssh_terminal.as_ref().filter(|s| s.ticket == request.terminal()) {
+            return ssh.gate.prepare(request, permit, CurrentConsole {
+                name: &name, terminal: &ssh.ticket, generation: &vm.handle,
+                session: ssh.transport.session(), busy: self.pool.leases.contains_key(&name),
+            });
+        }
+        let serial = resources.serial.as_ref().ok_or(STALE)?;
         serial.gate.prepare(
             request,
             permit,

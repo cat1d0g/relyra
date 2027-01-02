@@ -24,6 +24,7 @@ pub(crate) mod mount_plan;
 pub(crate) mod dynamic_mount;
 
 pub(crate) mod management_diagnostics;
+mod environment_report;
 
 pub(crate) mod paseo_observation;
 pub(crate) mod paseo_host;

@@ -13,6 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 mod identity;
+mod environment_guest;
+mod environment_network;
+mod environment_netro;
+pub(crate) mod terminal;
 mod jobs;
 mod registry;
 pub(in crate::qmp_registry) use registry::LaunchSsh;
@@ -67,6 +71,29 @@ impl CleanSsh {
             fingerprint,
         })
     }
+    /// One-time migration of the old generated guest hostname to the
+    /// human-readable VM suffix. Never overwrite an owner-customized name.
+    /// No guest-provided content is interpolated into the command.
+    pub(crate) fn shorten_default_hostname(&self, name: &str) -> Result<()> {
+        self.check()?;
+        let command = default_hostname_migration(name).ok_or(Error::Invalid)?;
+        let mut runner = ReadRunner::default();
+        let reply = runner.run(&mut self.identity.fixed_command(&command)?, Duration::from_secs(8));
+        if !runner.ready_to_shutdown() {
+            std::process::exit(1);
+        }
+        self.check()?;
+        // Name migration is best-effort; do not make a legitimately running
+        // SSH terminal unavailable on a custom/minimal guest without hostnamectl.
+        let _ = reply;
+        Ok(())
+    }
+    pub(crate) fn open_terminal(&self) -> Result<terminal::Terminal> {
+        self.check()?;
+        let terminal = terminal::Terminal::start(&self.identity)?;
+        self.check()?;
+        Ok(terminal)
+    }
     pub(crate) fn connect_paseo(&self)->Result<paseo_link::Link> {
         self.check()?;
         paseo_link::Link::start(self.identity.duplicate()?)
@@ -101,6 +128,30 @@ impl CleanSsh {
     }
     /// One explicitly owner-requested HTTPS check through the guest's
     /// existing local proxy. Only the parsed IP is returned, never raw text.
+    /// Local owner diagnostics use three independent fixed probes in
+    /// parallel, not an arbitrary command supplied by the UI.
+    pub(crate) fn environment_checks(&self, proxy: Option<&str>) -> Result<(Vec<serde_json::Value>,serde_json::Value,&'static str)> {
+        self.check()?;
+        let (guest, network, netro) = std::thread::scope(|scope| {
+            let guest = scope.spawn(|| environment_guest::collect(self));
+            let network = scope.spawn(|| environment_network::collect_with_ipnet(self, proxy));
+            let netro = scope.spawn(|| environment_netro::collect(self));
+            (guest.join(), network.join(), netro.join())
+        });
+        let mut rows = guest.map_err(|_| Error::State("Guest diagnostic worker failed"))?;
+        let (network_rows, ipnet, ipv6)=network.map_err(|_| Error::State("Network diagnostic worker failed"))?;
+        rows.extend(network_rows);
+        rows.extend(netro.map_err(|_| Error::State("Local diagnostic worker failed"))?);
+        self.check()?;
+        Ok((rows,ipnet,ipv6))
+    }
+    /// Optional independent public threat list source lookup.
+    pub(crate) fn ip_intelligence_check(&self, proxy: &str) -> Result<Vec<serde_json::Value>> {
+        self.check()?;
+        let rows = environment_network::collect_ip_intelligence(self, proxy);
+        self.check()?;
+        Ok(rows)
+    }
     pub(crate) fn external_ip(&self,proxy:&str)->Result<Option<std::net::IpAddr>>{
         let command=match proxy{
             "http://127.0.0.1:3128"=>"env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/curl -q --silent --fail --max-time 10 --connect-timeout 4 --noproxy '' --proxy http://127.0.0.1:3128 --proto '=https' --max-filesize 64 https://api.ipify.org",
@@ -156,6 +207,17 @@ printf 'LYRA_ENV_OK\n'
 
 }
 
+fn default_hostname_migration(name: &str) -> Option<String> {
+    let short = crate::provision::guest_hostname(name)?;
+    // Both strings consist only of validated ASCII lowercase/digits/hyphens.
+    // The guest runtime hostname and its static configuration must both be
+    // the original default; preserve any existing custom name.
+    Some(format!(r#"set -eu
+if [ "$(/usr/bin/hostname)" = '{name}' ] && [ "$(/usr/bin/hostnamectl --static)" = '{name}' ]; then
+  sudo -n /usr/bin/hostnamectl set-hostname '{short}'
+fi
+"#))
+}
 fn parse_external_ip(data:&[u8])->Option<std::net::IpAddr>{
     if data.len()>64{return None}
     let s=std::str::from_utf8(data).ok()?.trim();

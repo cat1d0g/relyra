@@ -8,6 +8,7 @@ import {
   MotionList,
   Glyph,
   Runtime,
+  vmTitle,
   useRuntime,
   useSnapshot,
   present,
@@ -20,8 +21,8 @@ import { GlobalPrivacy } from "./privacy.jsx";
 
 const sections = {
   projects: "Проекты",
-  privacy: "Приватность",
   vms: "Виртуальные машины",
+  privacy: "Phantom",
   host: "Host Shell",
   approvals: "Подтверждения",
   setup: "Настройка",
@@ -142,7 +143,7 @@ function Machines({vmCreationOpen,onVmCreationChange}) {
       {form}
       {errors.map((error, index) => (
         <Card key={index}>
-          <h3>{error.name}</h3>
+          <h3>{vmTitle(error.name)}</h3>
           <p role="alert">{error.error}</p>
         </Card>
       ))}

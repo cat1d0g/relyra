@@ -285,6 +285,10 @@ impl LocalScope {
                     private(&e.path())?;
                     for f in fs::read_dir(e.path())? {
                         let f = f?;
+                        if f.file_name() == crate::release_bundle::netro_pack::CACHE {
+                            crate::release_bundle::netro_pack::validate_roster(&f.path()).map_err(|_| DENIED)?;
+                            continue;
+                        }
                         if f.file_name() != "images" && f.file_name() != "locale-packages" && f.file_name() != crate::release_bundle::paseo_pack::CACHE {
                             return Err(DENIED);
                         }

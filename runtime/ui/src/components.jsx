@@ -12,7 +12,7 @@ import { Button, Icon, SegmentedControl } from "../relyra-design-system.jsx";
 
 export const Runtime = createContext(null);
 export const useRuntime = () => useContext(Runtime);
-export const vmTitle = (vm) => typeof vm === "string" ? vm.replace(/^lyra-qemu-/, "") : vm.preferences?.display_name || vm.name.replace(/^lyra-qemu-/, "");
+export const vmTitle = (vm) => (typeof vm === "string" ? vm : vm?.preferences?.display_name || vm?.name || "").replace(/^lyra-qemu-/, "");
 
 // Each workflow owns its drafts and pending results. Updates to a result
 // must not remount neighbouring fields or reset focus in an active editor.
@@ -286,6 +286,27 @@ export function Fold({ title, children, open = false, id }) {
     </details>
   );
 }
+// A persistent clipped frame animates natural content height without cloning
+// interactive children (notably the terminal). It is inert as soon as closed.
+export function SmoothPanel({open,children,className=""}){
+  const frame=useRef(null),content=useRef(null);
+  useLayoutEffect(()=>{
+    const outer=frame.current,inner=content.current;
+    if(!outer||!inner)return;
+    const sync=()=>{
+      const height=open?inner.offsetHeight:0;
+      if(Number.isFinite(height)&&outer.style.height!==height+"px")outer.style.height=height+"px";
+    };
+    sync();
+    const observer=typeof ResizeObserver==="function"?new ResizeObserver(sync):null;
+    observer?.observe(inner);
+    return ()=>observer?.disconnect();
+  },[open]);
+  return <div ref={frame} className={"smooth-panel-frame "+className} data-open={open?"true":"false"} inert={!open} aria-hidden={!open?true:undefined}>
+    <div ref={content} className="smooth-panel-content">{children}</div>
+  </div>;
+}
+
 // Keyed layout animation. Observe local disclosures as well as React catalog
 // commits; animate only actual additions/removals/position changes, not redraws.
 export function MotionList({items,empty,resize=false,className=""}) {
@@ -367,7 +388,9 @@ const paths = {
   projects: "M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18",
   vms: "M3 4h18v13H3zM12 17v4m-5 0h10",
   host: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
-  privacy: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM9 12l2 2 4-4",
+  terminal: "M4 5h16v14H4zM7 9l3 3-3 3m6 0h4",
+  privacy: "M5 20V10a7 7 0 0 1 14 0v10l-3.5-2.5L12 20l-3.5-2.5L5 20zM9 10h0m6 0h0",
+  diagnostic: "M3 12h4l3-6 4 12 3-6h4",
   approvals: "M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8 12l3 3 5-6",
   paseo: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 4a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2",
   updates: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",

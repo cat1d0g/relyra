@@ -47,6 +47,11 @@ fn capabilities() -> Value {
         "paseo_connection": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_package_stage": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file()
     });
+    value["vm_resource_usage"]=json!(true);
+    value["ssh_terminal"] = value["local_ssh"].clone();
+    value["vm_environment_check"] = json!(true);
+    value["vm_ip_intelligence_check"] = value["local_ssh"].clone();
+    value["vm_netro_prepare"] = json!(matches!(std::env::consts::ARCH,"aarch64"|"x86_64") && Path::new("/usr/bin/curl").is_file());
     value["global_privacy_local_ip"]=json!(true);
     value["global_privacy_keep"]=json!(true);
     value["global_privacy_local_discovery"]=json!(true);
@@ -875,7 +880,7 @@ impl LocalOwner {
             }
             return self.runtime.pool.stopped_pool(name)?.shrink_assessment(name);
         }
-        if op=="qemu-disk-usage"{
+        if matches!(op,"qemu-disk-usage"|"qemu-resource-usage"){
             if !shape(&["operation","name"]){return Err(Error::Invalid)}
             let name=data["name"].as_str().ok_or(Error::Invalid)?;
             self.check_vm(name)?;
@@ -884,7 +889,31 @@ impl LocalOwner {
             let observed=self.runtime.root.disk_geometry(name)?;
             if !trusted.same(&observed){return Err(INCOMPATIBLE);}
             self.runtime.pool.verify_owner()?;
+            if op=="qemu-resource-usage" {
+                let (memory_mib,resident)=self.runtime.pool.clean_memory_usage(name)?;
+                return Ok(json!({"disk_gib":observed.gib,"disk_allocated_bytes":observed.allocated,"memory_mib":memory_mib,"memory_resident_bytes":resident}));
+            }
             return Ok(json!({"disk_gib":observed.gib,"disk_allocated_bytes":observed.allocated}));
+        }
+        if op=="netro-cache-prepare" {
+            if !shape(&["operation","name"]) || data["name"]!="" {return Err(Error::Invalid);}
+            if capabilities()["vm_netro_prepare"]!=true {return Err(UNSUPPORTED);}
+            self.runtime.pool.verify_owner()?;
+            self.runtime.verify_pinned_projects()?;
+            return crate::release_bundle::netro_pack::prepare_for_owner(&self.runtime.root);
+        }
+        if op=="qemu-environment-check" {
+            if !shape(&["operation","name"]){return Err(Error::Invalid)}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            return self.runtime.pool.clean_environment_check(name);
+        }
+        if op=="qemu-ip-intelligence-check" {
+            if !shape(&["operation","name"]) {return Err(Error::Invalid);}
+            if capabilities()["vm_ip_intelligence_check"]!=true {return Err(UNSUPPORTED);}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            return self.runtime.pool.clean_ip_intelligence_check(name);
         }
         if op=="qemu-network-check"{
             if !shape(&["operation","name"]){return Err(Error::Invalid)}
@@ -1111,6 +1140,20 @@ impl LocalOwner {
             self.check_vm(name)?;
             return self.runtime.pool.clean_ssh_info(name);
         }
+        if op == "qemu-ssh-terminal-open" {
+            if !shape(&["operation", "name"]) { return Err(Error::Invalid); }
+            let name = data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            return Ok(json!({"terminal":self.runtime.pool.clean_ssh_terminal_open(name)?}));
+        }
+        if op == "qemu-ssh-terminal-close" {
+            if !shape(&["operation", "name", "terminal"]) { return Err(Error::Invalid); }
+            let name = data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            let terminal = data["terminal"].as_str().ok_or(Error::Invalid)?;
+            self.runtime.pool.clean_ssh_terminal_close(name, terminal)?;
+            return Ok(json!({"closed":true}));
+        }
         if op == "qemu-console-open" {
             if !shape(&["operation", "name"]) {
                 return Err(Error::Invalid);
@@ -1127,7 +1170,7 @@ impl LocalOwner {
             self.check_vm(name)?;
             let terminal = data["terminal"].as_str().ok_or(Error::Invalid)?;
             let cursor = data["cursor"].as_u64().ok_or(Error::Invalid)?;
-            let s = self.runtime.pool.console_snapshot(name, terminal, cursor)?;
+            let s = self.runtime.pool.clean_terminal_snapshot(name, terminal, cursor)?;
             return Ok(
                 json!({"output":encode_base64(&s.output),"cursor":s.cursor,"lost":s.lost,"exit":s.exit}),
             );
