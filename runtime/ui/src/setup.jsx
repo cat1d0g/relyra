@@ -32,7 +32,7 @@ function Defaults() {
       !Number.isInteger(d.cpus) ||
       d.cpus < 1 ||
       d.cpus > 8 ||
-      ![1024, 2048, 4096, 8192].includes(d.memory) ||
+      (d.memory < 1024 || d.memory > 8192 || d.memory % 1024 !== 0) ||
       !Number.isInteger(d.disk_gib) ||
       d.disk_gib < 3 ||
       d.disk_gib > 1024
@@ -45,7 +45,7 @@ function Defaults() {
       <p>Эти значения заполнят форму создания. Существующие машины сохранят свои настройки.</p>
       <div className="default-resources">
         {hardware.view}
-        <Field label="Диск, ГиБ" model={size} />
+        <Field label="Диск, ГБ" model={size} />
       </div>
       {environment.view}
       <Actions>

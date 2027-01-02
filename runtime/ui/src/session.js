@@ -24,23 +24,24 @@ export function createSession(token, owner, { send, confirm } = {}) {
   });
   let firstLoad = true,
     dialogId = 0;
-  const ask =
-    confirm ??
-    ((question) =>
-      new Promise((resolve) => {
-        if (ui.read().dialog) return resolve(false);
-        const id = ++dialogId;
-        function finish(choice) {
-          if (ui.read().dialog?.id !== id) return;
-          ui.update({ dialog: null });
-          resolve(choice === true);
-        }
-        ui.update({ dialog: { id, question, finish, anchor: session.confirmAnchor ?? document.activeElement } });
-      }));
+  const prompt = (question, choices=null) =>
+    new Promise((resolve) => {
+      if (ui.read().dialog) return resolve(choices?null:false);
+      const id = ++dialogId;
+      function finish(choice) {
+        if (ui.read().dialog?.id !== id) return;
+        ui.update({ dialog: null });
+        resolve(choices?(choices.some(item=>!item.disabled&&item.value===choice)?choice:null):choice===true);
+      }
+      ui.update({ dialog: { id, question, choices, finish, anchor: session.confirmAnchor ?? document.activeElement } });
+    });
+  const ask=confirm??(question=>prompt(question));
+  const askChoice=(question, choices)=>confirm?Promise.resolve(confirm(question)).then(yes=>yes?choices[0].value:null):prompt(question,choices);
   const session = {
     api,
     act,
     ask,
+    askChoice,
     load,
     refreshProjects,
     apply,

@@ -305,6 +305,29 @@ impl Registry {
         self.direct_insert(state, &name, args)
     }
 
+    pub(crate) fn probe_stopped_mac(
+        &mut self,
+        state: &StateRoot,
+        guard: &DirectSupervisor,
+        name: &str,
+    ) -> Result<String> {
+        guard.verify(state)?;
+        if !guard.is_local_owner() || !valid_vm_name(name) || self.owner_has_vm(state, name) {
+            return Err(Error::Invalid);
+        }
+        let target = HostTarget::current().map_err(Error::Project)?;
+        let binary = crate::binary(&target)?;
+        let args = target.nic_probe_args(binary.to_str().ok_or(Error::Invalid)?)
+            .map_err(|_| Error::Invalid)?;
+        let handle = self.direct_insert(state, name, args)?;
+        // Never issue "cont". Reap this exact child before returning any result.
+        let result = self.direct_ready(state, &handle)
+            .and_then(|_| self.direct_guest_mac(state, &handle));
+        self.direct_abort(state, &handle)?;
+        guard.verify(state)?;
+        result?.ok_or(Error::Project("QEMU не сообщил MAC-адрес адаптера"))
+    }
+
     #[allow(dead_code)] // isolated diskless fixture; not exposed through HTTP
     pub(crate) fn direct_smoke(
         &mut self,
@@ -371,6 +394,7 @@ impl Registry {
             DirectRequest::Ready => ("qmp-ready", json!({})),
             DirectRequest::Continue => ("qmp-request", json!({"command":"cont"})),
             DirectRequest::Status => ("qmp-request", json!({"command":"query-status"})),
+            DirectRequest::GuestMac => ("direct-read-mac", json!({})),
             DirectRequest::Powerdown => ("qmp-request", json!({"command":"system_powerdown"})),
             DirectRequest::Abort => ("qmp-abort", json!({})),
         };
@@ -400,6 +424,21 @@ impl Registry {
             .as_str()
             .map(str::to_owned)
             .ok_or(Error::Project("QMP status missing"))
+    }
+    pub(crate) fn direct_guest_mac(&mut self, state: &StateRoot, h: &DirectHandle) -> Result<Option<String>> {
+        let data = match self.direct_call(state, h, DirectRequest::GuestMac) {
+            Ok(data) => data,
+            Err(Error::Project("QMP request failed")) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let filters = crate::strict_json::parse(&data).map_err(|_| Error::Invalid)?;
+        // The clean launch has one virtio NIC. Never guess which of several
+        // devices to use, or forward any other fields from the filter table.
+        let Some([nic]) = filters.as_array().map(Vec::as_slice) else { return Ok(None) };
+        Ok(nic["main-mac"].as_str().filter(|s| {
+            s.len() == 17 && s.split(':').all(|part|
+                part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+        }).map(str::to_ascii_lowercase))
     }
     pub(crate) fn direct_poll(
         &mut self,
@@ -471,6 +510,7 @@ enum DirectRequest {
     Ready,
     Continue,
     Status,
+    GuestMac,
     Powerdown,
     Abort,
 }

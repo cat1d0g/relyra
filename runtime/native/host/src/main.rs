@@ -114,6 +114,8 @@ fn run() -> Result<()> {
         #[cfg(unix)]
         "launch" => launcher_supervisor::local::launch(args.collect())?,
         #[cfg(unix)]
+        "recover-local" => launcher_supervisor::local::recover_local(args.collect())?,
+        #[cfg(unix)]
         "supervise" => launcher_supervisor::local::supervise(args.collect())?,
         #[cfg(unix)]
         "serve" => {

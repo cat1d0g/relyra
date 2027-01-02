@@ -16,7 +16,7 @@ const pin=createHash("sha256").update(readFileSync(join(bundle,"bundle.json"))).
 const base=mkdtempSync(join(realpathSync(tmpdir()),"relyra-release-owner-fixture-"));
 const root=join(base,"install"),home=join(base,"home"),state=join(root,"state");
 mkdirSync(home,{mode:0o700});
-const env={HOME:home,TMPDIR:base,PATH:"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"};
+const env={HOME:home,RELYRA_SHOW_OWNER_LINK:"1",TMPDIR:base,PATH:"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"};
 const call=(app,args)=>{const p=spawnSync(app,args,{env,timeout:30000,encoding:"utf8"});assert.equal(p.status,0,p.stderr);return p;};
 let child,exit,clean=false;
 async function start(){

@@ -78,7 +78,7 @@ test("local management details require a verified running loopback generation",a
     [{local_ssh:x,private_key:"not-allowed"},true,true],[null,true,true]
   ])assert.equal(verifiedLocalSsh(reply,running,cap,name),null);
 });
-test("local SSH is disabled by default, changes require a stopped VM ticket, and previous details are cleared",async()=>{
+test("local SSH is always requested on creation, legacy enable requires a stopped VM ticket, and previous details are cleared",async()=>{
   const root=new Element("div"),name="lyra-qemu-test",ready={state:"ready",host:"127.0.0.1",port:2222,user:"ubuntu",fingerprint:"SHA256:"+"a".repeat(43),alias:name,config_path:"/private/state/vms/"+name+"/ssh/client.conf"};
   const vm={name,state:"Stopped",cpus:2,memory_mib:4096,disk_gib:16,mounts:[],local_ssh:{state:"stopped"}};
   const all={projects:[],qemu:{capabilities:{local_ssh:true},vms:[vm],errors:[]}},calls=[];
@@ -91,18 +91,15 @@ test("local SSH is disabled by default, changes require a stopped VM ticket, and
     await mountFixture();
     const find=label=>[...root.all()].find(n=>n.tag==="button"&&n.words===label);
     const click=async label=>{const b=find(label);assert(b,label);assert(!b.disabled);await b.handlers.click();};
-    const checkbox=()=>[...root.all()].find(n=>n.tag==="label"&&n.words.includes("Локальное SSH-управление")&&n.children.some(c=>c.type==="checkbox")).children.find(c=>c.type==="checkbox");
+    const checkbox=()=>[...root.all()].find(n=>n.tag==="label"&&n.words.includes("Локальное SSH-управление")&&n.children.some(c=>c.type==="checkbox"));
     await click("Виртуальные машины");
-    assert.equal(checkbox().checked,false);assert.equal(checkbox().disabled,false);
+    assert.equal(checkbox(),undefined);
     await click("Сохранить ресурсы");assert.deepEqual(calls.at(-2),{operation:"qemu-configure-hardware",name,cpus:2,memory:4096,ssh:true,bridge:false});
-    await click("Создать");assert.equal(calls.at(-2).ssh,false);assert.equal(calls.at(-2).network,"offline");
-    checkbox().checked=true;await click("Создать");assert.equal(calls.at(-2).ssh,true);assert.equal(calls.at(-2).network,"offline");
+    await click("Создать");assert.equal(calls.at(-2).ssh,true);assert.equal(calls.at(-2).network,"offline");
     assert(find("Проверить локальное SSH").disabled);assert(!root.words.includes("ubuntu@127.0.0.1"));
     assert(!find("Отключить локальный SSH"));
     const ticket="f".repeat(32);vm.ssh_change={ticket,enabled:true};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);
-    const count=calls.length;window.confirm=()=>false;await click("Отключить локальный SSH");assert.equal(calls.length,count);
-    window.confirm=()=>true;await click("Отключить локальный SSH");
-    assert.deepEqual(calls.at(-2),{name,operation:"qemu-local-ssh",ticket,enabled:false});
+    assert(!find("Отключить локальный SSH"));assert(!calls.some(c=>c.operation==="qemu-local-ssh"&&c.enabled===false));
     vm.ssh_change.enabled=false;vm.local_ssh=null;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);await click("Включить локальный SSH");
     assert.deepEqual(calls.at(-2),{name,operation:"qemu-local-ssh",ticket,enabled:true});
     vm.state="Running";vm.local_ssh={state:"pending"};await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(!root.words.includes("ubuntu@127.0.0.1"));
@@ -116,7 +113,7 @@ test("local SSH is disabled by default, changes require a stopped VM ticket, and
 
     verification={local_ssh:{state:"pending"}};await click("Проверить локальное SSH");
     assert(!root.words.includes("ubuntu@127.0.0.1"));assert(!root.words.includes(ready.config_path));
-    all.qemu.capabilities.local_ssh=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert(checkbox().disabled);
+    all.qemu.capabilities.local_ssh=false;await click([...root.all()].find(n=>n.attrs?.["aria-current"]==="page").words);assert.equal(checkbox(),undefined);
     assert(find("Проверить локальное SSH").disabled);
   }finally{for(const k of ["document","window","confirm","location","history","fetch"])delete globalThis[k];}
 });
@@ -1287,10 +1284,11 @@ test("legacy overlapping folder shows inherited mode and no independent access s
 test("persistent VM controls: short display name, sliders, two confirmations, persistent proxy without destination form",async()=>{
  const root=new Element('div'),name='lyra-qemu-demo',calls=[];
  let confirms=[],allowed=true;
- const vm={name,state:'Running',cpus:2,memory_mib:4096,disk_gib:16,mounts:[],preferences:{resources:null,proxy:null},approved_proxy:null,local_ssh:null};
- const all={projects:[],project_groups:[],project_groups_active:true,qemu:{capabilities:{project_groups:true,persistent_vm_preferences:true,approved_proxy:true},vms:[vm],errors:[]}};
+ const vm={name,state:'Running',cpus:2,memory_mib:4096,disk_gib:16,disk_allocated_bytes:3*1024**3,mounts:[],preferences:{resources:null,proxy:null},approved_proxy:null,local_ssh:null};
+ const all={projects:[],project_groups:[],project_groups_active:true,qemu:{capabilities:{project_groups:true,persistent_vm_preferences:true,approved_proxy:true,vm_display_name:true},vms:[vm],errors:[]}};
  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:m=>{confirms.push(m);return allowed;}},fetch:async(_,r)=>{
   const req=JSON.parse(r.body);calls.push(req);
+  if(req.operation==='qemu-name-save')vm.preferences.display_name=req.display_name;
   if(req.operation==='qemu-resource-save')vm.preferences.resources={cpus:req.cpus,memory:req.memory,disk_gib:req.disk_gib};
   if(req.operation==='qemu-network-save')vm.preferences.proxy=req.route?{protocol:req.route.protocol,proxy_port:req.route.proxy_port,proxy_host:req.route.proxy_host,policy:req.route.policy}:null;
   if(req.operation==='qemu-action'&&req.action==='stop')vm.state='Stopped';
@@ -1298,14 +1296,21 @@ test("persistent VM controls: short display name, sliders, two confirmations, pe
  }});
  try{
   await mountFixture();const nodes=()=>[...root.all()];const byLabel=t=>nodes().find(n=>n.tag==='button'&&n.words===t);const click=t=>byLabel(t).handlers.click();
-  await click('Виртуальные машины');const heading=nodes().find(n=>n.className==='vm-card-heading');assert.equal(heading.children[0].words,'demo');
+  await click('Виртуальные машины');const heading=nodes().find(n=>n.className==='vm-card-heading');assert.equal(heading.children[0].words,'demo');assert.equal(heading.children[1].title,'Переименовать VM');assert(heading.children[2].words.includes('Запущена'));assert.match(root.words,/3 \/ 16\s+ГБ/);assert(!heading.words.includes('Вкл'));assert(![...heading.all()].some(n=>n.title==='Удалить VM'));assert([...heading.all()].some(n=>n.title==='Перезапустить VM'));await nodes().find(n=>n.title==='Переименовать VM').handlers.click();nodes().find(n=>n.tag==='label'&&n.words==='Новое название').children.find(n=>n.tag==='input').value='Новая VM';await click('Сохранить имя');assert.deepEqual(calls.find(c=>c.operation==='qemu-name-save'),{operation:'qemu-name-save',name,display_name:'Новая VM'});assert.equal(nodes().find(n=>n.className==='vm-card-heading').children[0].words,'Новая VM');
   assert.equal(nodes().find(n=>n.attrs?.role==='switch').attrs['aria-checked'],'true');assert(!nodes().find(n=>n.title==='Удалить VM'&&!n.disabled));
-  const sliders=nodes().filter(n=>n.tag==='input'&&n.type==='range');assert.equal(sliders.length,3);sliders[0].value='4';
-  await click('Применить');assert.deepEqual(calls.find(c=>c.operation==='qemu-resource-save'),{operation:'qemu-resource-save',name,cpus:4,memory:4096,disk_gib:16});assert(root.words.includes('после перезапуска'));
-  const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='offline'));mode.value='proxy';mode.handlers.change();assert(!nodes().find(n=>n.className==='vm-network-grid').hidden);
+  const gear=()=>nodes().find(n=>n.attrs['aria-label']==='Настройки ресурсов');
+  assert.equal(gear().title,'Выключите VM, чтобы изменить ресурсы');
+  assert.equal(gear().attrs['aria-disabled'],'true');
+  await gear().handlers.click();assert.equal(gear().attrs['aria-expanded'],'false');assert(!calls.some(c=>c.operation==='qemu-resource-save'));
+  await nodes().find(n=>n.attrs?.role==='switch').handlers.click();assert.equal(vm.state,'Stopped');assert.equal(gear().attrs['aria-disabled'],'false');
+  await gear().handlers.click();assert.equal(gear().attrs['aria-expanded'],'true');
+  const sliders=nodes().find(n=>n.className==='vm-resource-grid').all();const ranges=[...sliders].filter(n=>n.tag==='input'&&n.type==='range');assert.equal(ranges.length,3);ranges[0].value='4';
+  await click('Применить');assert.deepEqual(calls.find(c=>c.operation==='qemu-resource-save'),{operation:'qemu-resource-save',name,cpus:4,memory:4096,disk_gib:16});assert(root.words.includes('при следующем запуске VM'));
+  await nodes().find(n=>n.title==='Настройки прокси').handlers.click();
+  const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='offline'));mode.value='proxy';mode.handlers.change();assert(!nodes().findLast(n=>n.className==='vm-network-grid').hidden);
   assert(!root.words.includes('Разрешённое доменное имя'));
   await click('Сохранить сеть');assert.deepEqual(calls.find(c=>c.operation==='qemu-network-save'),{operation:'qemu-network-save',name,route:{protocol:'socks5',proxy_host:'127.0.0.1',proxy_port:1080,policy:'upstream'}});
-  await nodes().find(n=>n.attrs?.role==='switch').handlers.click();assert.equal(vm.state,'Stopped');assert.equal(nodes().find(n=>n.attrs?.role==='switch').attrs['aria-checked'],'false');
+  assert.equal(vm.state,'Stopped');assert.equal(nodes().find(n=>n.attrs?.role==='switch').attrs['aria-checked'],'false');
   const removal=()=>nodes().find(n=>n.title==='Удалить VM');
   allowed=false;await removal().handlers.click();assert(!calls.some(c=>c.operation==='qemu-remove'));
   allowed=true;const before=confirms.length;await removal().handlers.click();assert.equal(confirms.length-before,2);assert(calls.some(c=>c.operation==='qemu-remove'));
@@ -1324,9 +1329,13 @@ test("network check is in the running VM header and environment/filter settings 
   try{
     await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
     await click('Виртуальные машины');await click('Проверить сеть');assert(root.words.includes('203.0.113.42'));assert.deepEqual(calls.find(x=>x.operation==="qemu-network-check"),{operation:"qemu-network-check",name});
+    const dashboard=nodes().find(n=>n.className==='machine-isolation-grid');
+    assert(dashboard.words.includes('Без интернета'));assert(dashboard.words.includes('Не задан'));
+    await nodes().find(n=>n.title==='Настройки окружения').handlers.click();
     const zone=nodes().filter(n=>n.tag==='label'&&n.words.startsWith('Часовой пояс')).at(-1).children.find(n=>n.tag==='select');zone.value='tokyo';
     await click('Сохранить окружение');assert.deepEqual(calls.find(x=>x.operation==="qemu-environment-save").environment,{region:"utc",language:"utc",timezone:"tokyo"});
-    assert(root.words.includes("relyra Filter"));
+    assert(root.words.includes("Приватность"));
+    assert(nodes().find(n=>n.className==='machine-isolation-grid').words.includes('Tokyo'));
     const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==="aliases"));mode.value="aliases";await click('Сохранить фильтр');assert.equal(calls.find(x=>x.operation==="qemu-filter-save").filter.mode,"aliases");
   }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
 });
@@ -1338,10 +1347,15 @@ test("new VM creation includes typed environment and explicitly enabled manageme
  try{
   await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
   await click('Виртуальные машины');
-  nodes().find(n=>n.placeholder==='demo').value='fixture';
+  nodes().find(n=>n.placeholder==='Введите название').value='fixture';
+  const localeNodes=nodes().filter(n=>n.tag==='option'&&n.value==='tokyo');
+  assert(localeNodes.some(n=>n.words.includes('🇯🇵')&&n.words.includes('Японский')));
+  assert(localeNodes.every(n=>n.words.includes('🇯🇵')));
+  assert(nodes().some(n=>n.tag==='option'&&n.value==='utc'&&n.words.includes('🌐')));
   nodes().find(n=>n.tag==='label'&&n.words.startsWith('Язык системы')).children.find(n=>n.tag==='select').value='tokyo';
   nodes().find(n=>n.tag==='label'&&n.words.startsWith('Часовой пояс')).children.find(n=>n.tag==='select').value='tokyo';
-  await click('Создать');const req=calls.find(c=>c.operation==="qemu-create-configured");assert.equal(req.name,"lyra-qemu-fixture");assert.equal(req.ssh,true);assert.deepEqual(req.environment,{region:"utc",language:"tokyo",timezone:"tokyo"});
+  const createResources=nodes().find(n=>n.className==='vm-resource-grid vm-create-resources');const ranges=[...createResources.all()].filter(n=>n.type==='range');ranges[0].value='6';ranges[1].value='5';[...createResources.all()].find(n=>n.type==='number').value='37';
+  await click('Создать');const req=calls.find(c=>c.operation==="qemu-create-configured");assert.equal(req.name,"lyra-qemu-fixture");assert.equal(req.cpus,6);assert.equal(req.memory,6144);assert.equal(req.disk_gib,37);assert.equal(req.ssh,true);assert.deepEqual(req.environment,{region:"utc",language:"tokyo",timezone:"tokyo"});
  }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
 });
 
@@ -1483,7 +1497,7 @@ test("first VM creation prepares only a missing base with an explicit source bef
     try{
       await mountFixture();
       const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-      await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='demo').value='fixture';
+      await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='Введите название').value='fixture';
       if(!image_ready){
         const source=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='official'));
         assert.equal(source.value,'official');source.value='local';source.handlers.change();
@@ -1509,7 +1523,7 @@ test("failed first base verification never creates a VM",async()=>{
   }});
   try{
     await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-    await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='demo').value='fixture';
+    await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='Введите название').value='fixture';
     await click('Создать');assert.deepEqual(calls.find(c=>c.operation==='qemu-base-prepare'),{name:'',operation:'qemu-base-prepare',source:'official'});
     assert(!calls.some(c=>c.operation==='qemu-create'));assert(root.words.includes('Pinned image unavailable'));
   }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
@@ -1593,7 +1607,7 @@ test("Paseo package stage refuses malformed terminal or unconfirmed receipt and 
   }
 });
 
-test("first boot Paseo opt-in is capability-gated, unchecked by default and requires local SSH with no effective mounts",async()=>{
+test("automatic Paseo preparation requires current capability, SSH and no effective mounts",async()=>{
   const key='a'.repeat(16),id='b'.repeat(16),name='lyra-qemu-fixture';
   for(const [suffix,cap,ssh,legacy,common,groups] of [
     ['no-capability',false,true,false,[],[]],['no-ssh',true,false,false,[],[]],
@@ -1604,38 +1618,32 @@ test("first boot Paseo opt-in is capability-gated, unchecked by default and requ
   ]){
     const root=new Element('div'),calls=[];
     const project={root:'/home/demo/project',key,shared:true,sessions:{}};
-    const all={projects:legacy?[project]:[],project_groups:groups,common_folders:common,project_groups_active:true,qemu:{image_ready:true,capabilities:{local_ssh:ssh,project_groups:!legacy,paseo_first_boot:cap},vms:[],errors:[]}};
+    const all={projects:legacy?[project]:[],project_groups:groups,common_folders:common,project_groups_active:true,qemu:{image_ready:true,capabilities:{local_ssh:ssh,project_groups:!legacy,paseo_first_boot:cap,paseo_first_boot_auto:cap},vms:[],errors:[]}};
     Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{calls.push(JSON.parse(r.body));return Response.json(all);}});
     try{
       await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-      await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='demo').value='fixture';
+      await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='Введите название').value='fixture';
       const checkbox=label=>nodes().find(n=>n.tag==='label'&&n.words.trim()===label)?.children.find(n=>n.tag==='input');
-      const stage=checkbox('Подготовить пакеты Paseo при первом запуске');
-      const management=checkbox('Локальное SSH-управление');
-      assert.equal(!!stage,cap,suffix);
-      if(stage){assert.equal(stage.checked,false);assert.equal(stage.disabled,true);}
-      if(ssh){management.checked=true;management.handlers.change();}
-      const enabled=cap&&ssh&&!common.length&&!groups.some(g=>g.enabled&&g.folders.length);
-      if(stage){assert.equal(stage.disabled,!enabled,suffix);if(enabled)stage.checked=true;}
-      if(legacy){const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='read-only'));mode.value='read-only';mode.handlers.change();assert(stage.disabled);assert(!stage.checked);mode.value='';mode.handlers.change();assert(!stage.disabled);stage.checked=true;management.checked=false;management.handlers.change();assert(stage.disabled);assert(!stage.checked);management.checked=true;management.handlers.change();assert(!stage.disabled);stage.checked=true;}
-      await click('Создать');const req=calls.find(c=>c.operation==='qemu-create');assert(req,suffix);assert.equal(req.name,name);
-      if(enabled)assert.equal(req.paseo_first_boot,true,suffix);else assert(!Object.hasOwn(req,'paseo_first_boot'),suffix);
+      assert.equal(checkbox('Подготовить пакеты Paseo при первом запуске'),undefined);
+      assert.equal(checkbox('Локальное SSH-управление'),undefined);
+      const enabled=cap&&ssh&&!common.length&&!groups.some(g=>g.enabled&&g.folders.length)&&!legacy;
+      if(legacy){const mode=nodes().find(n=>n.tag==='select'&&n.children.some(o=>o.value==='read-only'));mode.value='read-only';}
+      await click('Создать');const req=calls.find(c=>c.operation==='qemu-create');assert(req,suffix);assert.equal(req.name,name);if(ssh)assert.equal(req.ssh,true);
+      if(enabled)assert.equal(req.paseo_first_boot,"auto",suffix);else assert(!Object.hasOwn(req,'paseo_first_boot'),suffix);
       assert(!calls.some(c=>c.operation==='qemu-paseo-stage'||c.operation==='qemu-console-open'));
     }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
   }
 });
 
-test("first boot Paseo opt-in is submitted on configured creation only when checked; no browser auto stage",async()=>{
+test("configured VMs request auto preparation without checkboxes or browser stage",async()=>{
   const root=new Element('div'),calls=[];
-  const all={projects:[],project_groups:[],common_folders:[],project_groups_active:true,qemu:{image_ready:true,regions:{utc:{country:'Default',city:'UTC',locale:'C',zone:'Etc/UTC'}},capabilities:{local_ssh:true,vm_environment:true,project_groups:true,paseo_first_boot:true},vms:[],errors:[]}};
+  const all={projects:[],project_groups:[],common_folders:[],project_groups_active:true,qemu:{image_ready:true,regions:{utc:{country:'Default',city:'UTC',locale:'C',zone:'Etc/UTC'}},capabilities:{local_ssh:true,vm_environment:true,project_groups:true,paseo_first_boot:true,paseo_first_boot_auto:true},vms:[],errors:[]}};
   Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{calls.push(JSON.parse(r.body));return Response.json(all);}});
   try{
     await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
-    const stage=()=>nodes().find(n=>n.tag==='label'&&n.words.trim()==='Подготовить пакеты Paseo при первом запуске').children.find(n=>n.tag==='input');
-    await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='demo').value='fixture';assert(!stage().disabled);assert(!stage().checked);
-    await click('Создать');assert(!Object.hasOwn(calls.find(c=>c.operation==='qemu-create-configured'),'paseo_first_boot'));
-    nodes().find(n=>n.tag==='input'&&n.placeholder==='demo').value='second';stage().checked=true;await click('Создать');
-    const effects=calls.filter(c=>c.operation==='qemu-create-configured');assert.equal(effects.length,2);assert.equal(effects[1].paseo_first_boot,true);assert.equal(effects[1].ssh,true);
+    const stage=()=>nodes().find(n=>n.tag==='label'&&n.words.trim()==='Подготовить пакеты Paseo при первом запуске')?.children.find(n=>n.tag==='input');
+    await click('Виртуальные машины');nodes().find(n=>n.tag==='input'&&n.placeholder==='Введите название').value='fixture';assert(!stage());
+    await click('Создать');const effects=calls.filter(c=>c.operation==='qemu-create-configured');assert.equal(effects.length,1);assert.equal(effects[0].paseo_first_boot,'auto');assert.equal(effects[0].ssh,true);
     assert(!calls.some(c=>c.operation==='qemu-paseo-stage'||c.operation==='qemu-console-open'));
   }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
 });
@@ -1687,7 +1695,7 @@ test("first-run VM setup and optional Paseo settings are separate; defaults pref
     assert.deepEqual(calls.map(c=>c.operation),['catalog','release-update-status','onboarding-status']);
     assert(root.words.includes('Подготовка виртуальных машин'));assert(!find('Подготовить кеш Paseo'));
     assert(find('Продолжить к настройкам Paseo').disabled);assert(find('Продолжить без Paseo').disabled);
-    fieldValue('Процессоры').value='4';fieldValue('Оперативная память').value='2048';fieldValue('Диск, ГиБ').value='20';fieldValue('Региональные форматы').value='berlin';fieldValue('Язык системы').value='london';fieldValue('Часовой пояс').value='moscow';
+    fieldValue('Процессоры').value='4';fieldValue('Оперативная память').value='2048';fieldValue('Диск, ГБ').value='20';fieldValue('Региональные форматы').value='berlin';fieldValue('Язык системы').value='london';fieldValue('Часовой пояс').value='moscow';
     await click('Сохранить параметры новых VM');
     assert.deepEqual(calls.find(c=>c.operation==='vm-defaults-save'),{name:'',operation:'vm-defaults-save',defaults:{cpus:4,memory:2048,disk_gib:20,environment:{region:'berlin',language:'london',timezone:'moscow'}}});
     assert(!calls.some(c=>c.operation==='qemu-create'||c.operation==='qemu-base-prepare'));
@@ -1695,8 +1703,8 @@ test("first-run VM setup and optional Paseo settings are separate; defaults pref
     allow=true;await click('Подготовить образ Ubuntu');
     assert.deepEqual(calls.find(c=>c.operation==='qemu-base-prepare'),{name:'',operation:'qemu-base-prepare',source:'official'});
     assert(!find('Продолжить без Paseo').disabled);assert(!calls.some(c=>c.operation==='paseo-cache-prepare'));
-    await click('Продолжить без Paseo');assert(root.words.includes('Локальные VM'));
-    assert.equal(Number(fieldValue('Процессоры').value),4);assert.equal(Number(fieldValue('Оперативная память').value),2048);assert.equal(Number(fieldValue('Диск, ГиБ').value),20);assert.equal(fieldValue('Региональные форматы').value,'berlin');assert.equal(fieldValue('Язык системы').value,'london');assert.equal(fieldValue('Часовой пояс').value,'moscow');
+    await click('Продолжить без Paseo');assert(!root.words.includes('Локальные VM'));assert(nodes().some(n=>n.attrs['aria-label']==='Добавить VM'));
+    const createdResources=nodes().find(n=>n.className==='vm-resource-grid vm-create-resources');const ranges=[...createdResources.all()].filter(n=>n.tag==='input'&&n.type==='range');assert.equal(Number(ranges[0].value),4);assert.equal(Number(ranges[1].value),1);assert.equal(Number([...createdResources.all()].find(n=>n.tag==='input'&&n.type==='number').value),20);assert.equal(fieldValue('Региональные форматы').value,'berlin');assert.equal(fieldValue('Язык системы').value,'london');assert.equal(fieldValue('Часовой пояс').value,'moscow');
     await click('Настройка');assert(root.words.includes('Контрольная сумма образа подтверждена'));
     await click('Продолжить к настройкам Paseo');assert(root.words.includes('Отдельный необязательный этап'));assert(!find('Подготовить образ Ubuntu'));
     assert(root.words.includes('Найденные установки'));assert(root.words.includes(candidate.path));
@@ -1781,4 +1789,101 @@ test("folder permission changes keep the confirmed mode until the owner accepts"
    assert.deepEqual(calls.slice(2),[{name:"",operation:"project-common-mode",key,mode:"read-write"},{name:"",operation:"catalog"}]);
    assert.equal(access().value,"read-write");
  }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k]}
+});
+
+ test("creation proxy is confirmed, saved on a stopped VM, then starts exactly once",async()=>{
+ const root=new Element('div'),calls=[];let allow=false;
+ const all={projects:[],project_groups:[],project_groups_active:true,qemu:{available:true,image_ready:true,capabilities:{project_groups:true,persistent_vm_preferences:true,approved_proxy:true},vms:[],errors:[]}};
+ Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>allow},fetch:async(_,r)=>{const req=JSON.parse(r.body);calls.push(req);if(req.operation==='qemu-create') all.qemu.vms.push({name:req.name,state:'Stopped',cpus:2,memory_mib:4096,disk_gib:16,mounts:[],preferences:{proxy:null}});if(req.operation==='qemu-network-save'){all.qemu.vms[0].preferences.proxy={protocol:req.route.protocol,proxy_host:req.route.proxy_host,proxy_port:req.route.proxy_port,authenticated:!!req.route.credentials};return Response.json(all.qemu);}if(req.operation==='qemu-action'){assert.equal(req.action,'start');assert(all.qemu.vms[0].preferences.proxy);all.qemu.vms[0].state='Running';return Response.json(all.qemu);}return Response.json(all);}});
+ try{
+  await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
+  await click('Виртуальные машины');nodes().find(n=>n.placeholder==='Введите название').value='fixture';
+  const radio=nodes().find(n=>n.type==='radio'&&n.value==='proxy');await radio.handlers.change();
+  const credential=label=>nodes().find(n=>n.tag==='label'&&n.words===label).children.find(c=>c.tag==='input');
+  const ip=credential('IP');let blocked=false;
+  const paste=async text=>{blocked=false;await ip.handlers.paste({clipboardData:{getData:()=>text},preventDefault:()=>{blocked=true;}});return blocked;};
+  assert.equal(await paste('127.0.0.1'),false);
+  assert.equal(await paste('127.0.0.1:99999:fixture-user:fixture-secret'),true);assert.equal(ip.value,'127.0.0.1');assert.equal(credential('Пароль').value,'');
+  assert.equal(await paste('127.0.0.1:3128:fixture-user:fixture:secret\n'),true);
+  assert.equal(ip.value,'127.0.0.1');assert.equal(credential('Порт').value,'3128');assert.equal(credential('Логин').value,'fixture-user');assert.equal(credential('Пароль').value,'fixture:secret');assert.equal(credential('Пароль').type,'password');
+  assert(!calls.some(c=>c.operation==='qemu-network-save'));
+  await click('Создать');assert(!calls.some(c=>c.operation==='qemu-create'));
+  allow=true;await click('Создать');const create=calls.find(c=>c.operation==='qemu-create'),save=calls.find(c=>c.operation==='qemu-network-save');
+  assert.equal(create.network,'offline');assert(!Object.hasOwn(create,'route'));assert.deepEqual(save,{name:'lyra-qemu-fixture',operation:'qemu-network-save',route:{protocol:'socks5',proxy_host:'127.0.0.1',proxy_port:3128,policy:'upstream',credentials:{username:'fixture-user',password:'fixture:secret'}}});
+  const starts=calls.filter(c=>c.operation==='qemu-action');assert.deepEqual(starts,[{name:'lyra-qemu-fixture',operation:'qemu-action',action:'start'}]);assert(calls.indexOf(create)<calls.indexOf(save)&&calls.indexOf(save)<calls.indexOf(starts[0]));assert.equal(all.qemu.vms[0].state,'Running');assert(root.words.includes('VM создана и запущена с сохранённым прокси.'));assert(!root.words.includes('не удалось подтвердить сохранение прокси'));
+ }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
+});
+
+
+test("creation auto start requires a confirmed stopped VM and never starts after a failed proxy save",async()=>{
+ for(const mode of ['offline','proxy-failure','start-failure']){
+  const root=new Element('div'),calls=[];
+  const all={projects:[],project_groups:[],project_groups_active:true,qemu:{available:true,image_ready:true,capabilities:{project_groups:true,persistent_vm_preferences:true,approved_proxy:true},vms:[],errors:[]}};
+  Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{const req=JSON.parse(r.body);calls.push(req);if(req.operation==='qemu-create'){all.qemu.vms.push({name:req.name,state:'Stopped',cpus:2,memory_mib:4096,disk_gib:16,mounts:[],preferences:{proxy:null}});return Response.json(all.qemu);}if(req.operation==='qemu-network-save')return Response.json({error:'fixture rejection'},{status:409});if(req.operation==='qemu-action'){if(mode==='start-failure')return Response.json({error:'fixture start rejected'},{status:409});all.qemu.vms[0].state='Running';return Response.json(all.qemu);}return Response.json(all);}});
+  try{await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();await click('Виртуальные машины');nodes().find(n=>n.placeholder==='Введите название').value='fixture';if(mode==='proxy-failure')await nodes().find(n=>n.type==='radio'&&n.value==='proxy').handlers.change();await click('Создать');assert.equal(calls.filter(c=>c.operation==='qemu-create').length,1);const starts=calls.filter(c=>c.operation==='qemu-action');assert.equal(starts.length,mode==='proxy-failure'?0:1);assert.equal(all.qemu.vms[0].state,mode==='offline'?'Running':'Stopped');if(mode==='proxy-failure')assert(root.words.includes('автозапуск не выполнен'));if(mode==='start-failure')assert(root.words.includes('запуск не подтверждён'));}
+  finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
+ }
+});
+
+test("shrink editor uses verified minimum, warns below 3 GB, and applies only after confirmation",async()=>{
+ const root=new Element('div'),calls=[];let allow=false;
+ const vm={name:'lyra-qemu-shrink',state:'Stopped',cpus:2,memory_mib:4096,disk_gib:8,mounts:[],preferences:{resources:null,proxy:null}};
+ const all={projects:[],project_groups:[],project_groups_active:true,qemu:{available:true,image_ready:true,capabilities:{project_groups:true,persistent_vm_preferences:true,vm_disk_shrink:true},vms:[vm],errors:[]}};
+ const g=1024**3;
+ Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:'#owner='+owner,pathname:'/'},history:{replaceState(){}},window:{confirm:()=>allow},fetch:async(_,r)=>{const req=JSON.parse(r.body);calls.push(req);if(req.operation==='qemu-disk-shrink-assess')return Response.json({minimum_gib:4,current_gib:8,free_at_min_bytes:Math.floor(2.4*g),current_free_bytes:Math.floor(1.9*g),headroom_bytes:g/2,warning_below_bytes:3*g});if(req.operation==='qemu-disk-shrink'){vm.disk_gib=req.disk_gib;return Response.json({disk_gib:req.disk_gib,free_bytes:2*g,backup_retained:true});}return Response.json(all);}});
+ try{
+  await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==='button'&&n.words===t).handlers.click();
+  await click('Виртуальные машины');assert(!calls.some(c=>c.operation==='qemu-disk-shrink-assess'));
+  const gear=nodes().find(n=>n.title==='Настройки ресурсов');await gear.handlers.click();await new Promise(r=>setTimeout(r,0));
+  assert(calls.some(c=>c.operation==='qemu-disk-shrink-assess'));
+  const editor=nodes().find(n=>n.className==='machine-resource-editor');const range=()=>[...editor.all()].filter(n=>n.type==='range').at(-1);const exact=()=>[...editor.all()].find(n=>n.type==='number');
+  assert.equal(range().attrs.min,'4');assert.equal(exact().attrs.min,'4');
+  const controls=()=>[...editor.all()].filter(n=>n.type==='range');
+  await controls()[0].handlers.change({target:{value:'6'}});
+  await controls()[1].handlers.change({target:{value:'5'}});
+  exact().value='7';await exact().handlers.change({target:{value:'7',valueAsNumber:7}});
+  const beforeCancel=calls.length;
+  await [...editor.all()].find(n=>n.tag==='button'&&n.words==='Отмена').handlers.click();
+  assert.equal(editor.hidden,true);assert.equal(calls.length,beforeCancel);
+  await gear.handlers.click();await new Promise(r=>setTimeout(r,0));
+  assert.equal(editor.hidden,false);assert.equal(String(exact().value),'8');
+  assert.equal(String(controls()[0].value),'2');assert.equal(String(controls()[1].value),'3');
+  assert(!root.words.includes('Мало свободного места'));
+  for(const size of [9,8,5]){
+    exact().value=String(size);await exact().handlers.change({target:{value:String(size),valueAsNumber:size}});
+    assert(!root.words.includes('Мало свободного места'));
+  }
+  exact().value='3';await exact().handlers.change({target:{value:'3',valueAsNumber:3}});await click('Применить');assert(!calls.some(c=>c.operation==='qemu-disk-shrink'));
+  exact().value='4';await exact().handlers.change({target:{value:'4',valueAsNumber:4}});assert(root.words.includes('Мало свободного места'));
+  await click('Применить');assert(!calls.some(c=>c.operation==='qemu-disk-shrink'));
+  allow=true;await click('Применить');assert.deepEqual(calls.find(c=>c.operation==='qemu-disk-shrink'),{name:vm.name,operation:'qemu-disk-shrink',disk_gib:4,confirm:true});assert.equal(vm.disk_gib,4);assert(!calls.some(c=>c.operation==='qemu-action'));
+ }finally{for(const k of ['document','location','history','window','fetch'])delete globalThis[k];}
+});
+
+test("global privacy works without VMs and saves only after explicit confirmation",async()=>{
+ const root=new Element("div"),calls=[];
+ const all={projects:[],project_groups:[],project_groups_active:true,qemu:{capabilities:{global_privacy:true,lyra_filter:true},vms:[],errors:[],global_filter:null}};
+ Object.assign(globalThis,{document:{createElement:t=>new Element(t),querySelector:s=>s==="#root"?root:{content:token}},location:{hash:"#owner="+owner,pathname:"/"},history:{replaceState(){}},window:{confirm:()=>true},fetch:async(_,r)=>{
+  const req=JSON.parse(r.body);calls.push(req);
+  if(req.operation==="global-filter-discover")return Response.json({values:["192.0.2.42","private-fixture"]});
+  if(req.operation==="global-filter-preview")return Response.json({before:"private-fixture 192.0.2.42",after:"*** ***"});
+  if(req.operation==="global-filter-save"){all.qemu.global_filter=req.filter;return Response.json({global_filter:req.filter});}
+  return Response.json(all);
+ }});
+ try{
+  await mountFixture();const nodes=()=>[...root.all()];const click=t=>nodes().find(n=>n.tag==="button"&&n.words===t).handlers.click();
+  const tabs=nodes().filter(n=>n.className==="nav-item").map(n=>n.words);
+  assert(tabs.indexOf("Приватность")<tabs.indexOf("Виртуальные машины"));
+  await click("Приватность");
+  assert(!nodes().some(n=>n.tag==="option"&&n.value==="synthetic"));
+  await click("Найти мои данные");
+  assert.deepEqual(nodes().filter(n=>n.placeholder==="Исходное значение").map(n=>n.value),["private-fixture","192.0.2.42"]);
+  await click("Предпросмотр");
+  assert(calls.some(r=>r.operation==="global-filter-preview"&&r.name===""));
+  assert(!calls.some(r=>r.operation==="global-filter-save"));
+  await click("Сохранить");
+  const save=calls.find(r=>r.operation==="global-filter-save");assert(save);assert.equal(save.name,"");
+  assert.equal(save.filter.rules[0].action,"label");assert.equal(save.filter.rules.length,2);
+  assert.deepEqual(all.qemu.global_filter,save.filter);
+ }finally{for(const k of ["document","location","history","window","fetch"])delete globalThis[k];}
 });

@@ -128,7 +128,7 @@ pub extern "C" fn lyra_lifecycle_validate_disk(gib: u32) -> *const c_char {
     if valid_disk_size(gib.into()) {
         std::ptr::null()
     } else {
-        c"Размер диска должен быть целым числом от 3 до 1024 ГиБ".as_ptr()
+        c"Размер диска должен быть целым числом от 3 до 1024 ГБ".as_ptr()
     }
 }
 

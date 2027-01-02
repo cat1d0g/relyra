@@ -78,9 +78,9 @@ export function accessFeatures(session) {
     const change = vm.ssh_change;
     const toggle =
       vm.state === "Stopped" &&
-      typeof change?.enabled === "boolean" &&
+      change?.enabled === false &&
       /^[a-f0-9]{32}$/.test(change.ticket) &&
-      ((change.enabled && x?.state === "stopped") || (!change.enabled && x === null && supported));
+      x === null && supported;
     return (
       <Fold title="Локальное SSH-управление">
         <p>
@@ -106,18 +106,14 @@ export function accessFeatures(session) {
                   "qemu-local-ssh",
                   vm.name,
                   {
-                    enabled: !change.enabled,
+                    enabled: true,
                     ticket: change.ticket,
                   },
-                  vm.name +
-                    " · " +
-                    (change.enabled
-                      ? "Отключить проброс при следующих запусках? Ключи сохранятся."
-                      : "Разрешить при следующих запусках проброс с 127.0.0.1 на порт 22 этой VM?"),
+                  vm.name + " · Разрешить при следующих запусках проброс с 127.0.0.1 на порт 22 этой VM?",
                 )
               }
             >
-              {present(change.enabled ? "Отключить локальный SSH" : "Включить локальный SSH")}
+              Включить локальный SSH
             </Action>
           ) : null,
         )}

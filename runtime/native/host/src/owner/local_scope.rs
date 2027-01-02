@@ -323,6 +323,19 @@ impl LocalScope {
                                 "seed-data" => {
                                     private(&item.path())?;
                                 }
+                                "disk-shrink.pending" => {
+                                    let m=fs::symlink_metadata(item.path())?;
+                                    if !m.is_file()||m.nlink()!=1||m.uid()!=unsafe{libc::geteuid()}||m.mode()&0o077!=0||m.len()>65536{return Err(DENIED);}
+                                }
+                                n if n.len()==44 && n.starts_with("disk-shrink-") && n[12..].bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) => {
+                                    private(&item.path())?;
+                                    for file in fs::read_dir(item.path())? {
+                                        let file=file?;let leaf=file.file_name();let leaf=leaf.to_str().ok_or(DENIED)?;
+                                        let max=match leaf{"original-image.json"=>65536,"base.qcow2"|"overlay.qcow2"|"source.qcow2"|"disk.raw"|"root.ext4"=>1025*lyra_runtime_core::vm_image::GIB,_=>return Err(DENIED)};
+                                        let m=fs::symlink_metadata(file.path())?;
+                                        if !m.is_file()||m.nlink()!=1||m.uid()!=unsafe{libc::geteuid()}||m.mode()&0o077!=0||m.len()>max{return Err(DENIED);}
+                                    }
+                                }
                                 "base.qcow2"
                                 | "overlay.qcow2"
                                 | "image.json"

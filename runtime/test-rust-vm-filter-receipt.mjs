@@ -62,11 +62,15 @@ try {
  await api("share-project",{project:other,shared:true});
  await api("share-project",{project:common,shared:true});
  await api("qemu-create",{name,projects:[{key:project,mode:"read-only"},{key:common,mode:"read-only",common:true}],network:"offline"});
- await api("qemu-filter-save",{name,filter:{mode:"aliases",ip:true,mac:true,host:true,paths:true,literals:["synthetic-private"]}});
+ await api("qemu-filter-save",{name,filter:{mode:"hide",ip:true,mac:true,host:true,paths:true,literals:["legacy-fixture"]}});
+ const privacy={rules:[{source:"203.0.113.42",action:"label",replacement:""},{source:"aa:bb:cc:dd:ee:ff",action:"label",replacement:""},{source:"synthetic-private",action:"hide",replacement:""},{source:"host-fixture",tag:"HOST",action:"replace",replacement:""},{source:home,tag:"PATH",action:"replace",replacement:""},{source:"10.1.1.1",tag:"IP",action:"replace",replacement:""},{source:"aa:bb:cc:dd:ee:01",tag:"MAC",action:"replace",replacement:""}]};
+ await api("global-filter-save",{filter:privacy});
  await api("qemu-shell-proposal-start",{name,project},403,{"X-Lyra-Owner":"wrong"});
  await api("qemu-shell-proposal-start",{name,project:other},409);
  assert.equal((await api("qemu-catalog")).vms.find(v=>v.name===name).state,"Stopped");
+ const estimated=await api("global-filter-probe-mac",{name,confirm:true});
  const catalog=await api("qemu-shell-proposal-start",{name,project});
+ await api("global-filter-probe-mac",{name,confirm:true},409);
  const binding=catalog.vms.find(v=>v.name===name).shell_proposal;
  assert.equal(binding.source,"unverified-vm-workload");assert.equal(binding.project,project);assert.equal(binding.execution_supported,false);
  const {generation}=binding;assert(Number.isSafeInteger(generation));
@@ -83,6 +87,16 @@ try {
    await delay(500);
  }
  assert(ready,"mount witness/guest shell not ready");
+ // Compare the owner-only QMP projection with the disposable guest's own interface.
+ await put("for addr in /sys/class/net/*/address; do printf '\\nNIC_%s\\n' \"$(cat \"$addr\")\"; done\n");
+ const macDeadline=Date.now()+10000;
+ while(Date.now()<macDeadline){await read();if(/(^|\n)NIC_(?!00:00:00:00:00:00)[0-9a-f:]{17}\r?\n/.test(out))break;await delay(200);}
+ const mac=out.match(/(?:^|\n)NIC_((?!00:00:00:00:00:00)[0-9a-f:]{17})\r?\n/)?.[1];
+ assert(mac,"guest NIC unavailable");
+ assert.equal(estimated.mac,mac,"isolated adapter must match the guest");
+ const preview=await api("global-filter-results",{name,filter:privacy});
+ assert.equal(preview.mac_status,"live");
+ assert.equal(preview.results.at(-1).result,mac,"QMP MAC must match the guest");
  const request=n=>JSON.stringify({version:1,op:"submit",request_id:n.toString(16).padStart(32,"0"),
    spec:{program:"/bin/cat",args:["input0"],inputs:["proof.txt"]}});
  // The ordinary ubuntu user must have read/write access to the exact
@@ -134,8 +148,8 @@ try {
  console.log("PASS owner review of exact VM request, synthetic command output visible only to owner, wrong project/owner and replay denied");
 
  await api("qemu-shell-proposal-view",{name,generation:generation+1},409);
- const owner_text='IPv4 203.0.113.42 MAC aa:bb:cc:dd:ee:ff synthetic-private\n'+proof+'\n'+join(home,'common','shared.txt')+'\n'+join(home,'other','not-mounted');
- const filtered='IPv4 [IP_1] MAC [MAC_1] [DATA_1]\n/home/ubuntu/projects/project/proof.txt\n/home/ubuntu/common/common/shared.txt\n[PATH_1]/other/not-mounted';
+ const owner_text='IPv4 203.0.113.42 MAC aa:bb:cc:dd:ee:ff synthetic-private host-fixture 10.1.1.1 aa:bb:cc:dd:ee:01\n'+proof+'\n'+join(home,'common','shared.txt')+'\n'+join(home,'other','not-mounted');
+ const filtered='IPv4 [IPV4-1] MAC [MAC-1] *** '+name+' [LOCALIP4-1] '+mac+'\n/home/ubuntu/projects/project/proof.txt\n/home/ubuntu/common/common/shared.txt\n/home/ubuntu/other/not-mounted';
  const op="qemu-shell-proposal-result",report={name,generation,project,request_id:entry.request_id,outcome:"succeeded",owner_text,confirm_owner_text:owner_text};
  await api(op,report,403,{"X-Lyra-Owner":"wrong"});
  for(const bad of [{project:other},{generation:generation+1},{request_id:"f".repeat(32)},{outcome:"private-output"}])await api(op,{...report,...bad},409);
@@ -166,6 +180,9 @@ try {
  await view(409);
  assert.equal((await api("qemu-catalog")).vms.find(v=>v.name===name).shell_proposal,null);
  await api("qemu-action",{name,action:"stop"});
+ const offline=await api("global-filter-results",{name,filter:privacy});
+ assert.equal(offline.mac_status,"observed");
+ assert.equal(offline.results.at(-1).result,mac);
  await api("qemu-remove",{name});assert.deepEqual((await api("qemu-catalog")).vms,[]);
  success=true;
 }finally{

@@ -35,6 +35,7 @@ pub(crate) mod workspace;
 
 pub(crate) mod local;
 pub(crate) mod lyra_filter;
+mod guest_mac;
 pub(crate) mod local_scope;
 pub(crate) mod runtime_owner;
 

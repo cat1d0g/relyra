@@ -31,6 +31,255 @@ pub(crate) struct Filter {
     #[serde(default)]
     pub rules: Vec<Rule>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PrivacyPolicy {
+    pub rules: Vec<PrivacyRule>,
+    // Preserve protection for profiles saved by 0.1.11; new drafts
+    // explicitly set this flag to false and require owner confirmation.
+    #[serde(default = "privacy_auto_default")]
+    pub auto_hide_other: bool,
+    #[serde(default, skip_serializing_if = "AutomaticPrivacyActions::is_default")]
+    pub auto_actions: AutomaticPrivacyActions,
+}
+// Automatic rules only mask recognized data. Existing explicit rules and
+// verified mount mappings retain their precedence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AutomaticPrivacyAction {
+    #[default]
+    Hide,
+    Label,
+    Off,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AutomaticPrivacyActions {
+    ipv4: AutomaticPrivacyAction,
+    ipv6: AutomaticPrivacyAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_ip: Option<AutomaticPrivacyAction>,
+    mac: AutomaticPrivacyAction,
+    user: AutomaticPrivacyAction,
+    host: AutomaticPrivacyAction,
+    path: AutomaticPrivacyAction,
+}
+impl AutomaticPrivacyActions {
+    fn is_default(&self) -> bool { *self == Self::default() }
+
+    fn action(&self, kind: &str, value: &str) -> AutomaticPrivacyAction {
+        // Old saved policies inherit their existing IPv4/IPv6 behavior.
+        if kind=="IP" && nonpublic_ip(value) {
+            if let Some(action)=self.local_ip { return action; }
+        }
+        match kind {
+            "IP" if value.contains(':') => self.ipv6,
+            "IP" => self.ipv4,
+            "MAC" => self.mac,
+            "USER" => self.user,
+            "HOST" => self.host,
+            "PATH" => self.path,
+            _ => AutomaticPrivacyAction::Hide,
+        }
+    }
+}
+fn privacy_auto_default()->bool{true}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PrivacyRule {
+    pub source: String,
+    pub action: PrivacyAction,
+    #[serde(default)]
+    pub replacement: String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub tag: Option<PrivacyTag>,
+    // Only owner-confirmed public-IP checks manage these sources. Never
+    // infer ownership from an address in an older policy or a local scan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<IpRegion>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all="UPPERCASE")]
+pub(crate) enum IpRegion { Eu, Ru }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="UPPERCASE")]
+pub(crate) enum PrivacyTag { Ip, Mac, User, Host, Path, Data }
+impl PrivacyTag {
+    fn code(self)->&'static str {
+        match self { Self::Ip=>"IP",Self::Mac=>"MAC",Self::User=>"USER",Self::Host=>"HOST",Self::Path=>"PATH",Self::Data=>"DATA" }
+    }
+    fn classify(source:&str,home:&Path,hostname:&str)->Self {
+        match synthetic_kind(source,home,hostname) {
+            "IP"=>Self::Ip,"MAC"=>Self::Mac,"USER"=>Self::User,"HOST"=>Self::Host,"PATH"=>Self::Path,_=>Self::Data
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PrivacyAction { Hide, Label, Replace, Keep }
+/// One numbering book for explicit labels and automatic masking within a
+/// receipt. Scope spelling is not part of the numeric address; IPv4-mapped
+/// IPv6 shares its IPv4 key. Never infer a relationship between unrelated IPs.
+#[derive(Default)]
+struct PrivacyLabels {
+    numbers: BTreeMap<(String,String),usize>,
+    counts: BTreeMap<String,usize>,
+}
+impl PrivacyLabels {
+    fn label(&mut self, kind:&str, value:&str)->String {
+        let address=value.split('%').next().unwrap_or(value).parse::<IpAddr>().ok();
+        let (bucket,prefix,key)=match address.filter(|_| kind=="IP"||nonpublic_ip(value)) {
+            Some(address)=>{
+                let local=nonpublic_ip(value);
+                let canonical=match address {
+                    IpAddr::V6(v6)=>v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(address),
+                    _=>address,
+                };
+                let (bucket,prefix)=match (local,address.is_ipv6()) {
+                    (true,false)=>("LOCALIP","LOCALIP4"),
+                    (true,true)=>("LOCALIP","LOCALIP6"),
+                    (false,false)=>("IP","IPV4"),
+                    (false,true)=>("IP","IPV6"),
+                };
+                (bucket,prefix,canonical.to_string())
+            }
+            None if kind=="MAC" && mac(value)=>(kind,kind,value.chars().filter(|c|*c!=':'&&*c!='-').collect::<String>().to_ascii_lowercase()),
+            None if kind=="HOST"=>(kind,kind,value.to_ascii_lowercase()),
+            None=>(kind,kind,value.to_owned()),
+        };
+        let number=*self.numbers.entry((bucket.into(),key)).or_insert_with(|| {
+            let count=self.counts.entry(bucket.into()).or_default();
+            *count+=1;
+            *count
+        });
+        format!("[{prefix}-{number}]")
+    }
+}
+impl PrivacyPolicy {
+    pub(crate) fn needs_guest_mac(&self) -> bool {
+        self.rules.iter().any(|r| r.action == PrivacyAction::Replace && r.replacement.is_empty()
+            && (r.tag == Some(PrivacyTag::Mac) || mac(&r.source)))
+    }
+    pub(crate) fn validate(&self) -> Result<()> {
+        let mut sources = BTreeSet::new();
+        let mut external_slots = BTreeSet::new();
+        for rule in &self.rules {
+            if !rule.external {
+                if !rule.regions.is_empty() { return Err(Error::Invalid); }
+                continue;
+            }
+            let address = rule.source.parse::<IpAddr>().map_err(|_| Error::Invalid)?;
+            let family = address.is_ipv6();
+            // Until the first regional check, keep 0.1.18 rules unlabelled.
+            if rule.tag != Some(PrivacyTag::Ip)
+                || (rule.regions.is_empty() && !external_slots.insert((family, None)))
+                || rule.regions.iter().any(|&r| !external_slots.insert((family, Some(r)))) {
+                return Err(Error::Invalid);
+            }
+        }
+        if self.rules.len()>36 || self.rules.iter().any(|r| {
+            !source_valid(&r.source) || !sources.insert(&r.source) ||
+            if r.action==PrivacyAction::Replace {
+                !synthetic_valid(&r.replacement,&r.source)
+            } else { !r.replacement.is_empty() }
+        }) {
+            return Err(Error::Project("Проверьте исходные значения. Для ручной замены допустимы IP того же формата из документационных диапазонов, MAC с префиксом 02:00:00:00, имена с example- и пути с /example/."));
+        }
+        Ok(())
+    }
+    fn base(&self) -> Filter {
+        Filter {
+            rules:self.rules.iter().map(|r|Rule{source:r.source.clone(),alias:String::new(),synthetic:String::new()}).collect(),
+            scope:if self.auto_hide_other {"all".into()}else{"listed".into()},
+            ..Filter::default()
+        }
+    }
+    pub(crate) fn preview_sample(&self,home:&Path,hostname:&str)->String {
+        self.base().preview_sample(home,hostname)
+    }
+    pub(crate) fn mount_checks(&self, home:&Path, hostname:&str, context:&PrivacyContext)->Vec<serde_json::Value> {
+        context.mounts.iter().map(|mount| {
+            let after=self.apply_in(&mount.host,home,hostname,context);
+            let status=if after==mount.guest {"mapped"} else if after==mount.host {"unchanged"} else {"filtered"};
+            serde_json::json!({"before":mount.host,"after":after,"status":status})
+        }).collect()
+    }
+    pub(crate) fn apply_in(
+        &self, text: &str, home: &Path, hostname: &str, context: &PrivacyContext,
+    ) -> String {
+        let mut labels = PrivacyLabels::default();
+        let mut overrides = BTreeMap::new();
+        for r in &self.rules {
+            let classify = || PrivacyTag::classify(&r.source, home, hostname);
+            let replacement = match r.action {
+                PrivacyAction::Hide => "***".to_owned(),
+                PrivacyAction::Keep => r.source.clone(),
+                PrivacyAction::Label => labels.label(r.tag.unwrap_or_else(classify).code(),&r.source),
+                PrivacyAction::Replace if !r.replacement.is_empty() => r.replacement.clone(),
+                PrivacyAction::Replace => {
+                    let local = nonpublic_ip(&r.source);
+                    let tag = if local { PrivacyTag::Ip } else {
+                        r.tag.filter(|tag| *tag != PrivacyTag::Data).unwrap_or_else(classify)
+                    };
+                    match context.replacement(tag, &r.source, home) {
+                        Some(value) => value,
+                        // Never expose a listed local address when the VM has no usable proxy.
+                        None if local => labels.label("IP", &r.source),
+                        // Keep exact redaction even where token scanning alone
+                        // would miss a listed address, e.g. IP:10.1.1.1.
+                        None if self.auto_hide_other && matches!(tag,
+                            PrivacyTag::Ip | PrivacyTag::Mac | PrivacyTag::User | PrivacyTag::Host
+                        ) => "***".to_owned(),
+                        // Preserve more specific mount mappings and other rules.
+                        None => continue,
+                    }
+                }
+            };
+            overrides.insert(r.source.as_str(), replacement);
+        }
+        let mut base = self.base();
+        base.rules.retain(|rule| overrides.contains_key(rule.source.as_str()));
+        base.apply_inner(text, home, hostname, &context.mounts, &overrides, Some((&self.auto_actions, &mut labels)))
+    }
+}
+
+/// Resolved by the owner for one verified VM. Never accepted from a draft
+/// or persisted in the shared policy. An empty context is a VM-less preview.
+#[derive(Default)]
+pub(crate) struct PrivacyContext {
+    pub vm_name: Option<String>,
+    pub proxy_ip: Option<std::net::Ipv4Addr>,
+    pub guest_mac: Option<String>,
+    pub mac_status: Option<&'static str>,
+    pub mounts: Vec<MountPath>,
+}
+
+impl PrivacyContext {
+    fn replacement(&self, tag: PrivacyTag, source: &str, home: &Path) -> Option<String> {
+        let name = self.vm_name.as_ref()?;
+        // NoCloud seeds the registered name, not the owner's display label.
+        // Only the actual home and verified mounts have a known guest path.
+        let value = match tag {
+            PrivacyTag::User => "ubuntu".to_owned(),
+            PrivacyTag::Host => name.clone(),
+            PrivacyTag::Path if home.to_str() == Some(source) => "/home/ubuntu".to_owned(),
+            PrivacyTag::Ip => {
+                let proxy = self.proxy_ip?;
+                let literal = source.split('%').next()?.parse::<IpAddr>().ok()?;
+                match literal {
+                    IpAddr::V4(_) => proxy.to_string(),
+                    // This is a text representation, never a new guest route.
+                    IpAddr::V6(_) => proxy.to_ipv6_mapped().to_string(),
+                }
+            }
+            PrivacyTag::Mac => self.guest_mac.clone()?,
+            _ => return None,
+        };
+        (value != source).then_some(value)
+    }
+}
 impl Default for Filter {
     fn default() -> Self {
         Self {
@@ -101,6 +350,20 @@ fn exact_at(text: &str, at: usize, source: &str) -> bool {
         return false;
     }
     true
+}
+pub(super) fn nonpublic_ip(value: &str) -> bool {
+    fn local_v4(ip: std::net::Ipv4Addr) -> bool {
+        let [a,b,_,_]=ip.octets();
+        ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_multicast()
+            || a==0 || a>=240 || (a==100 && (64..=127).contains(&b))
+    }
+    match value.split('%').next().unwrap_or(value).parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => local_v4(ip),
+        Ok(IpAddr::V6(ip)) => ip.to_ipv4_mapped().is_some_and(local_v4)
+            || ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local()
+            || ip.is_unicast_link_local() || ip.is_multicast(),
+        Err(_) => false,
+    }
 }
 fn documentation_address(value: &str, source: &str) -> bool {
     let source = source.split('%').next().unwrap_or(source).parse::<IpAddr>();
@@ -332,11 +595,26 @@ impl Filter {
         hostname: &str,
         mounts: &[MountPath],
     ) -> String {
+        self.apply_inner(text,home,hostname,mounts,&BTreeMap::new(),None)
+    }
+    fn apply_inner(
+        &self, text:&str, home:&Path, hostname:&str, mounts:&[MountPath],
+        overrides:&BTreeMap<&str,String>,
+        mut automatic: Option<(&AutomaticPrivacyActions, &mut PrivacyLabels)>,
+    )->String {
         let mut mounts = mounts.iter().collect::<Vec<_>>();
         mounts.sort_by_key(|m| std::cmp::Reverse(m.host.len()));
         let mut aliases: BTreeMap<(String, String), String> = BTreeMap::new();
         let mut label =
             |kind: &str, value: &str, explicit: Option<&str>, synthetic: Option<&str>| {
+                if let Some((actions, labels)) = automatic.as_mut() {
+                    match actions.action(kind, value) {
+                        AutomaticPrivacyAction::Hide => return "***".to_owned(),
+                        AutomaticPrivacyAction::Off => return value.to_owned(),
+                        AutomaticPrivacyAction::Label => {}
+                    }
+                    return labels.label(kind,value);
+                }
                 if self.mode == "hide" {
                     return "***".to_owned();
                 }
@@ -456,9 +734,30 @@ impl Filter {
             if let Some((kind, source, custom, synthetic)) =
                 rules.iter().find(|(_, s, _, _)| exact_at(text, at, s))
             {
+                // An explicit IPv4 mask may match the dotted suffix of a
+                // mapped IPv6 token. Keep the whole address masked with the
+                // same number, without extending identity replacement rules.
+                if let Some(value)=overrides.get(*source) {
+                    let mapped_label=value.strip_prefix("[IPV4-").map(|n|format!("[IPV6-{n}"))
+                        .or_else(||value.strip_prefix("[LOCALIP4-").map(|n|format!("[LOCALIP6-{n}")));
+                    if let Some(mapped_label)=mapped_label {
+                        if !token.is_empty() && source.parse::<std::net::Ipv4Addr>().ok().is_some_and(|v4|
+                            format!("{token}{source}").parse::<std::net::Ipv6Addr>().ok()
+                                .and_then(|v6|v6.to_ipv4_mapped())==Some(v4)) {
+                            token.clear();
+                            out.push_str(&mapped_label);
+                            at+=source.len();
+                            continue;
+                        }
+                    }
+                }
                 emit_token(&token, &mut out, &mut label);
                 token.clear();
-                out.push_str(&label(kind, source, *custom, *synthetic));
+                if let Some(value) = overrides.get(*source) {
+                    out.push_str(value);
+                } else {
+                    out.push_str(&label(kind, source, *custom, *synthetic));
+                }
                 at += source.len();
                 continue;
             }
@@ -486,6 +785,12 @@ pub(crate) fn local_hostname() -> String {
 }
 /// Explicit owner-only suggestions for redacting local diagnostic text.
 /// No network requests, hardware serials, credential stores or system changes.
+pub(crate) fn tagged_privacy_suggestions(home:&Path)->serde_json::Value {
+    let values=local_privacy_suggestions(home);
+    let hostname=local_hostname();
+    let items=values.iter().map(|source|serde_json::json!({"source":source,"tag":PrivacyTag::classify(source,home,&hostname),"local_ip":nonpublic_ip(source)})).collect::<Vec<_>>();
+    serde_json::json!({"values":values,"items":items})
+}
 pub(crate) fn local_privacy_suggestions(home: &Path) -> Vec<String> {
     let mut values = Vec::new();
     let mut push = |value: String| {
@@ -604,6 +909,225 @@ pub(crate) fn local_privacy_suggestions(home: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn individual_privacy_actions_are_exact_and_labeled() {
+        let policy=PrivacyPolicy{auto_hide_other:true,auto_actions:Default::default(),rules:vec![
+            PrivacyRule{regions:vec![],external:false,source:"10.1.2.3".into(),action:PrivacyAction::Label,replacement:String::new(),tag:None},
+            PrivacyRule{regions:vec![],external:false,source:"10.1.2.4".into(),action:PrivacyAction::Label,replacement:String::new(),tag:None},
+            PrivacyRule{regions:vec![],external:false,source:"private-fixture".into(),action:PrivacyAction::Hide,replacement:String::new(),tag:None},
+            PrivacyRule{regions:vec![],external:false,source:"10.1.2.5".into(),action:PrivacyAction::Replace,replacement:"192.0.2.5".into(),tag:None},
+        ]};
+        assert!(policy.validate().is_ok());
+        let discovered=tagged_privacy_suggestions(Path::new("/Users/example-test"));
+        assert!(discovered["items"].as_array().unwrap().iter().any(|r|r["source"]=="/Users/example-test"&&r["tag"]=="PATH"));
+        assert!(discovered["items"].as_array().unwrap().iter().any(|r|r["source"]=="example-test"&&r["tag"]=="USER"));
+        assert_eq!(policy.apply_in("10.1.2.4 10.1.2.3 10.1.2.4 private-fixture 10.1.2.5 10.1.2.30",Path::new("/Users/example"),"sample-host",&PrivacyContext::default()),
+            "[LOCALIP4-2] [LOCALIP4-1] [LOCALIP4-2] *** 192.0.2.5 ***");
+        let mut listed=policy.clone();listed.auto_hide_other=false;
+        assert_eq!(listed.apply_in("10.1.2.4 10.1.2.30",Path::new("/Users/example"),"sample-host",&PrivacyContext::default()),"[LOCALIP4-2] 10.1.2.30");
+        let empty:PrivacyPolicy=serde_json::from_str(r#"{"rules":[],"auto_hide_other":false}"#).unwrap();
+        assert_eq!(empty.apply_in("10.1.2.3",Path::new("/Users/example"),"sample-host",&PrivacyContext::default()),"10.1.2.3");
+        assert!(serde_json::from_str::<PrivacyPolicy>(r#"{"rules":[]}"#).unwrap().auto_hide_other);
+        let auto=PrivacyPolicy{auto_hide_other:false,auto_actions:Default::default(),rules:vec![
+            PrivacyRule{regions:vec![],external:false,source:"10.1.2.5".into(),action:PrivacyAction::Replace,replacement:String::new(),tag:Some(PrivacyTag::Ip)},
+            PrivacyRule{regions:vec![],external:false,source:"10.1.2.6".into(),action:PrivacyAction::Replace,replacement:String::new(),tag:Some(PrivacyTag::Ip)},
+        ]};
+        assert!(auto.validate().is_ok());
+        assert_eq!(auto.apply_in("10.1.2.5 10.1.2.6 10.1.2.5",Path::new("/Users/example"),"sample-host",&PrivacyContext::default()),
+            "[LOCALIP4-1] [LOCALIP4-2] [LOCALIP4-1]");
+        let mut wrong=policy.clone();wrong.rules[3].replacement="8.8.8.8".into();assert!(wrong.validate().is_err());
+    }
+    #[test]
+    fn automatic_redaction_modes_are_independent_and_preserve_explicit_rules() {
+        let home = Path::new("/Users/example");
+        let text = "192.0.2.1 192.0.2.2:443 192.0.2.2 2001:db8::1 aa:bb:cc:dd:ee:ff example host.local /Users/example/private /Users/example/work/a";
+        let context = PrivacyContext {
+            mounts: vec![MountPath{host:"/Users/example/work".into(),guest:"/home/ubuntu/projects/work".into()}],
+            ..Default::default()
+        };
+        let mut policy: PrivacyPolicy = serde_json::from_value(serde_json::json!({
+            "rules":[{"source":"192.0.2.1","action":"label","tag":"IP"}],
+            "auto_hide_other":true,
+            "auto_actions":{"ipv4":"label","mac":"label","user":"label","path":"label"}
+        })).unwrap();
+        policy.validate().unwrap();
+        assert_eq!(policy.apply_in(text,home,"host.local",&context),
+            "[IPV4-1] [IPV4-2]:443 [IPV4-2] *** [MAC-1] [USER-1] *** [PATH-1]/private /home/ubuntu/projects/work/a");
+        let saved=serde_json::to_value(&policy).unwrap();
+        assert_eq!(saved["auto_actions"]["ipv4"],"label");
+        assert_eq!(saved["auto_actions"]["ipv6"],"hide");
+        let reloaded: PrivacyPolicy=serde_json::from_value(saved).unwrap();
+        assert_eq!(reloaded.apply_in(text,home,"host.local",&context),policy.apply_in(text,home,"host.local",&context));
+        policy.auto_hide_other=false;
+        assert_eq!(policy.apply_in("192.0.2.1 192.0.2.2",home,"host.local",&context),"[IPV4-1] 192.0.2.2");
+        assert!(serde_json::from_value::<PrivacyPolicy>(serde_json::json!({"rules":[],"auto_actions":{"ipv4":"replace"}})).is_err());
+        assert!(serde_json::from_value::<PrivacyPolicy>(serde_json::json!({"rules":[],"auto_actions":{"unknown":"label"}})).is_err());
+    }
+    #[test]
+    fn disabled_automatic_categories_preserve_explicit_rules() {
+        let home = Path::new("/Users/example");
+        let text = "192.0.2.1 192.0.2.2:443 2001:db8::1 aa:bb:cc:dd:ee:ff example host.local /Users/example/private";
+        let policy: PrivacyPolicy = serde_json::from_value(serde_json::json!({
+            "rules":[{"source":"192.0.2.1","action":"hide","tag":"IP"}],
+            "auto_hide_other":true,
+            "auto_actions":{"ipv4":"off","ipv6":"off","mac":"label","user":"label","host":"label","path":"off"}
+        })).unwrap();
+        assert_eq!(policy.apply_in(text,home,"host.local",&PrivacyContext::default()),
+            "*** 192.0.2.2:443 2001:db8::1 [MAC-1] [USER-1] [HOST-1] /Users/example/private");
+        assert_eq!(serde_json::to_value(&policy).unwrap()["auto_actions"]["ipv4"],"off");
+    }
+    #[test]
+    fn external_address_metadata_is_optional_and_unique_per_family() {
+        let value = serde_json::json!({"auto_hide_other":false,"rules":[
+            {"source":"192.168.0.1","tag":"IP","action":"hide","replacement":""},
+            {"source":"203.0.113.7","tag":"IP","external":true,"action":"replace","replacement":""},
+            {"source":"2001:db8::7","tag":"IP","external":true,"action":"label","replacement":""}
+        ]});
+        let mut policy: PrivacyPolicy = serde_json::from_value(value.clone()).unwrap();
+        policy.validate().unwrap();
+        assert_eq!(serde_json::to_value(&policy).unwrap(),value);
+        policy.rules[0].external = true;
+        assert!(policy.validate().is_err());
+        policy.rules[0].source = "invalid".into();
+        assert!(policy.validate().is_err());
+    }
+
+    #[test]
+    fn regional_ip_rules_allow_four_distinct_slots_or_shared_addresses() {
+        let mut policy: PrivacyPolicy = serde_json::from_value(serde_json::json!({"rules":[
+            {"source":"203.0.113.1","tag":"IP","external":true,"regions":["EU"],"action":"hide"},
+            {"source":"203.0.113.2","tag":"IP","external":true,"regions":["RU"],"action":"replace"},
+            {"source":"2001:db8::1","tag":"IP","external":true,"regions":["EU"],"action":"label"},
+            {"source":"2001:db8::2","tag":"IP","external":true,"regions":["RU"],"action":"replace"}
+        ]})).unwrap();
+        for i in 1..=32 {
+            policy.rules.push(serde_json::from_value(serde_json::json!({
+                "source":format!("10.0.0.{i}"), "tag":"IP", "action":"hide"
+            })).unwrap());
+        }
+        policy.validate().unwrap();
+        let encoded = serde_json::to_value(&policy).unwrap();
+        assert_eq!(encoded["rules"][1]["regions"][0],"RU");
+        policy.rules[0].regions.push(IpRegion::Ru);
+        assert!(policy.validate().is_err());
+        policy.rules.remove(1);
+        policy.validate().unwrap();
+        policy.rules[0].regions.push(IpRegion::Eu);
+        assert!(policy.validate().is_err());
+        policy.rules[0].regions.pop();
+        policy.rules[0].external = false;
+        assert!(policy.validate().is_err());
+    }
+
+    #[test]
+    fn vm_values_follow_the_recipient_and_missing_values_respect_redaction() {
+        let home = Path::new("/Users/alex");
+        let text = "alex laptop.local /Users/alex/src 10.1.1.1:80 fe80::42%en0 aa:bb:cc:dd:ee:ff extra";
+        let mut policy = PrivacyPolicy {
+            auto_hide_other: false,
+            auto_actions: Default::default(),
+            rules: ["alex", "laptop.local", "/Users/alex", "10.1.1.1", "fe80::42%en0",
+                    "aa:bb:cc:dd:ee:ff", "extra", "/Users/alex/work"].map(|source| PrivacyRule {
+                external: false,
+                regions: vec![],
+                source: source.into(),
+                action: PrivacyAction::Replace,
+                replacement: String::new(),
+                tag: None,
+            }).into(),
+        };
+        let mut context = PrivacyContext {
+            vm_name: Some("guest-a".into()),
+            proxy_ip: Some("192.0.2.10".parse().unwrap()),
+            guest_mac: Some("52:54:00:11:22:33".into()),
+            mac_status: Some("live"),
+            mounts: vec![MountPath { host: "/Users/alex/work".into(), guest: "/home/ubuntu/projects/work".into() }],
+        };
+        assert_eq!(policy.apply_in(text, home, "laptop.local", &PrivacyContext::default()), "alex laptop.local /Users/alex/src [LOCALIP4-1]:80 [LOCALIP6-2] aa:bb:cc:dd:ee:ff extra");
+        assert_eq!(policy.apply_in(text, home, "laptop.local", &context),
+            "ubuntu guest-a /home/ubuntu/src 192.0.2.10:80 ::ffff:192.0.2.10 52:54:00:11:22:33 extra");
+        assert_eq!(policy.apply_in("[fe80::42%en0]:80", home, "laptop.local", &context),
+            "[::ffff:192.0.2.10]:80");
+        assert_eq!(policy.apply_in("/Users/alex/work/src", home, "laptop.local", &context),
+            "/home/ubuntu/projects/work/src");
+        context.vm_name = Some("guest-b".into());
+        context.proxy_ip = Some("198.51.100.22".parse().unwrap());
+        assert_eq!(policy.apply_in("laptop.local 10.1.1.1", home, "laptop.local", &context),
+            "guest-b 198.51.100.22");
+        context.proxy_ip = None;
+        context.guest_mac = None;
+        assert_eq!(policy.apply_in("10.1.1.1:80", home, "laptop.local", &context), "[LOCALIP4-1]:80");
+        assert_eq!(policy.apply_in("fe80::42%en0", home, "laptop.local", &context), "[LOCALIP6-2]");
+        policy.auto_hide_other = true;
+        assert_eq!(policy.apply_in("IP:10.1.1.1:80 MAC:aa:bb:cc:dd:ee:ff", home, "laptop.local", &context),
+            "IP:[LOCALIP4-1]:80 MAC:***");
+        assert_eq!(policy.apply_in(text, home, "laptop.local", &context),
+            "ubuntu guest-b /home/ubuntu/src [LOCALIP4-1]:80 [LOCALIP6-2] *** extra");
+        policy.rules[3].replacement = "203.0.113.20".into();
+        assert_eq!(policy.apply_in("10.1.1.1", home, "laptop.local", &context), "203.0.113.20");
+    }
+    #[test]
+    fn local_ip_has_independent_behavior_and_numbering() {
+        let home=Path::new("/Users/example");
+        let text="10.0.0.1 192.168.0.1 192.168.0.1:443 fe80::1%en0 203.0.113.42 2001:db8::1";
+        let mut policy:PrivacyPolicy=serde_json::from_value(serde_json::json!({
+            "rules":[{"source":"10.0.0.1","action":"label","tag":"IP"}],
+            "auto_hide_other":true,
+            "auto_actions":{"ipv4":"off","ipv6":"hide","local_ip":"label"}
+        })).unwrap();
+        let context=PrivacyContext::default();
+        assert_eq!(policy.apply_in(text,home,"host",&context),"[LOCALIP4-1] [LOCALIP4-2] [LOCALIP4-2]:443 [LOCALIP6-3] 203.0.113.42 ***");
+        policy.auto_actions.local_ip=Some(AutomaticPrivacyAction::Off);
+        assert_eq!(policy.apply_in(text,home,"host",&context),"[LOCALIP4-1] 192.168.0.1 192.168.0.1:443 fe80::1%en0 203.0.113.42 ***");
+        policy.auto_actions.local_ip=Some(AutomaticPrivacyAction::Hide);
+        assert_eq!(policy.apply_in(text,home,"host",&context),"[LOCALIP4-1] *** ***:443 *** 203.0.113.42 ***");
+        policy.auto_actions.local_ip=None;
+        assert_eq!(policy.apply_in(text,home,"host",&context),"[LOCALIP4-1] 192.168.0.1 192.168.0.1:443 *** 203.0.113.42 ***");
+        assert!(serde_json::to_value(&policy).unwrap()["auto_actions"].get("local_ip").is_none());
+    }
+    #[test]
+    fn keep_rule_is_an_explicit_exception_to_automatic_masking() {
+        let home=Path::new("/Users/example");
+        let text="192.168.0.1:443 192.168.0.2 192.168.0.10";
+        let policy:PrivacyPolicy=serde_json::from_value(serde_json::json!({
+            "rules":[{"source":"192.168.0.1","action":"keep","tag":"IP"}],
+            "auto_hide_other":true,
+            "auto_actions":{"local_ip":"label"}
+        })).unwrap();
+        policy.validate().unwrap();
+        assert_eq!(policy.apply_in(text,home,"host",&PrivacyContext::default()),
+            "192.168.0.1:443 [LOCALIP4-1] [LOCALIP4-2]");
+        assert_eq!(serde_json::to_value(&policy).unwrap()["rules"][0]["action"],"keep");
+        let mut bad=policy.clone();bad.rules[0].replacement="example-data".into();
+        assert!(bad.validate().is_err());
+    }
+    #[test]
+    fn equivalent_address_spellings_share_a_number_across_explicit_and_automatic_labels() {
+        let home=Path::new("/Users/example");
+        let text="fe80::1234:5678:9abc:def0 fe80:0:0:0:1234:5678:9abc:def0%en0 fe80::1234:5678:9abc:def0%en0 192.168.0.5 ::ffff:c0a8:5 203.0.113.42 ::ffff:203.0.113.42 2001:db8::1 aa:bb:cc:dd:ee:ff AA-BB-CC-DD-EE-FF";
+        let policy:PrivacyPolicy=serde_json::from_value(serde_json::json!({
+            "rules":[
+                {"source":"fe80::1234:5678:9abc:def0","action":"label","tag":"IP"},
+                {"source":"fe80::1234:5678:9abc:def0%en0","action":"label","tag":"IP"},
+                {"source":"192.168.0.5","action":"label","tag":"IP"},
+                {"source":"203.0.113.42","action":"label","tag":"IP"}
+            ],
+            "auto_hide_other":true,
+            "auto_actions":{"ipv4":"label","ipv6":"label","local_ip":"label","mac":"label"}
+        })).unwrap();
+        assert_eq!(policy.apply_in(text,home,"host",&PrivacyContext::default()),
+            "[LOCALIP6-1] [LOCALIP6-1] [LOCALIP6-1] [LOCALIP4-2] [LOCALIP6-2] [IPV4-1] [IPV6-1] [IPV6-2] [MAC-1] [MAC-1]");
+    }
+    #[test]
+    fn nonpublic_addresses_are_classified_without_a_network_request() {
+        for value in ["192.168.0.1","10.0.0.2","172.16.0.2","127.0.0.1","100.64.0.1",
+                      "169.254.1.2","240.0.0.2","fe80::1%en0","fd00::1","::1","::ffff:192.168.0.1"] {
+            assert!(nonpublic_ip(value),"{value}");
+        }
+        for value in ["203.0.113.42","2001:db8::1","example","192.168.0.1ip"] {
+            assert!(!nonpublic_ip(value),"{value}");
+        }
+    }
     #[test]
     fn actual_mount_prefixes_are_independent_of_identity_redaction() {
         let mounts = vec![

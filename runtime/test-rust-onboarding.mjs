@@ -17,7 +17,7 @@ const bundle=fs.realpathSync(join(dist,'bundle'));
 const pin=createHash('sha256').update(fs.readFileSync(join(bundle,'bundle.json'))).digest('hex');
 const fixture=fs.mkdtempSync(join(fs.realpathSync(tmpdir()),'relyra-setup-proof-'));
 const home=join(fixture,'home'), root=join(fixture,'relyra'), state=join(root,'state');
-const env={HOME:home,TMPDIR:fixture,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'};
+const env={HOME:home,RELYRA_SHOW_OWNER_LINK:"1",TMPDIR:fixture,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'};
 const leaf=`ubuntu-24.04-minimal-cloudimg-${process.arch==='arm64'?'arm64':'amd64'}-20261211.img`;
 const cache=join(state,'cache'), images=join(cache,'images'), packs=join(cache,'paseo-0.22.4-arm64');
 const files=['paseo-arm64.tar.gz','node-layer-arm64.tar.gz'];
@@ -58,9 +58,11 @@ try{
   }
   const standard={cpus:2,memory:4096,disk_gib:16,environment:{region:'utc',language:'utc',timezone:'utc'}};
   assert.deepEqual(firstCatalog.vm_defaults,standard);
-  const defaults={...standard,cpus:4,memory:2048,disk_gib:20,environment:{region:'berlin',language:'london',timezone:'moscow'}};
+  const defaults={...standard,cpus:4,memory:6144,disk_gib:20,environment:{region:'berlin',language:'london',timezone:'moscow'}};
   await api('vm-defaults-save',{defaults},403,'0'.repeat(64));
   await api('vm-defaults-save',{defaults:{...defaults,cpus:99}},400);
+  await api('vm-defaults-save',{defaults:{...defaults,memory:1536}},400);
+  await api('vm-defaults-save',{defaults:{...defaults,memory:9216}},400);
   await api('vm-defaults-save',{defaults:{...defaults,environment:{...defaults.environment,timezone:'INVALID'}}},400);
   await api('vm-defaults-save',{defaults:{...defaults,extra:true}},400);
   assert.deepEqual((await api('vm-defaults-save',{defaults})).vm_defaults,defaults);

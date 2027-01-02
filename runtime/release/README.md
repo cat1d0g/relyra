@@ -11,7 +11,7 @@ Build separately for each supported macOS architecture on a trusted build machin
 ```sh
 cd runtime
 ./build-rust.sh /absolute/private/output/dist
-node release/pack.mjs 0.1.3 /absolute/private/release-ed25519-key /absolute/private/new-release /absolute/private/output/dist
+node release/pack.mjs 0.1.34 /absolute/private/release-ed25519-key /absolute/private/new-release /absolute/private/output/dist
 ```
 
 A second sealed distribution (for the other architecture) may be supplied as an
@@ -34,7 +34,7 @@ independent proof. The private key is not part of this source tree.
 
 After an authorized review, publish the signed output files together with the
 third-party license notices on
-`cat1d0g/relyra` as a stable release tagged `v0.1.3`. Prefer immutable releases.
+`cat1d0g/relyra` as a stable release tagged `v0.1.34`. Prefer immutable releases.
 The uploader must be logged into the intended publishing account. Do not publish
 an unsigned archive or private key. Existing VM disks and state are never release
 assets. An update may be applied only with the native runtime stopped and its
@@ -72,3 +72,7 @@ extracting. Extract the archive into a new private directory using `unzip` and
 `umask 077`; pass that directory and the entry's `bundle_pin` to the fresh
 [installation procedure](../INSTALL.md). Retain the accompanying third-party
 notices when redistributing the binary package.
+
+### Offline VM disk reduction (macOS)
+
+Disk reduction is available only with owner-local `e2fsprogs` and `gptfdisk` installed (Homebrew: `brew install e2fsprogs gptfdisk`). The actual virtual disk limit is distinct from allocated host bytes. Runtime assesses a private offline copy, supports the pinned Ubuntu GPT layout with the final ext4 root partition, and requires at least 512 MiB of available root filesystem space after resizing. The minimum cannot be smaller than the pinned base image and is rounded to an integer GiB. Unsupported layouts and uncertain validation are rejected. The UI warns below 3 GiB of estimated free space. Applying a decrease requires a stopped VM, explicit owner confirmation, revalidation, filesystem checks, and an atomic overlay exchange. The original overlay and its manifest remain in a private backup within the VM directory; an interrupted exchange is rolled back before the machine is admitted. No guest or user disk is automatically started, shrunk, or removed by assessment.

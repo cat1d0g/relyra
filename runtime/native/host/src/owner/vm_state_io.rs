@@ -101,6 +101,60 @@ impl StateRoot {
             Some(identity),
         )
     }
+    pub(crate) fn owner_vm_disk_stage(
+        &self,
+        name: &str,
+        identity: (u64, u64),
+    ) -> Result<(String, File, PathBuf)> {
+        let vm = self.mount_vm(name)?;
+        if checked_dir(&vm, true)? != identity {
+            return Err(bad());
+        }
+        let mut nonce = [0u8; 16];
+        getrandom::getrandom(&mut nonce).map_err(|_| bad())?;
+        let stage = format!("disk-shrink-{}", crate::hex(&nonce));
+        let leaf = cstring(stage.as_bytes())?;
+        if unsafe { libc::mkdirat(vm.as_raw_fd(), leaf.as_ptr(), 0o700) } < 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        let fd = mount_dir(&vm, &leaf)?;
+        let live = self.mount_vm(name)?;
+        if checked_dir(&live, true)? != identity
+            || checked_dir(&mount_dir(&live, &leaf)?, true)? != checked_dir(&fd, true)?
+        {
+            return Err(bad());
+        }
+        Ok((
+            stage.clone(),
+            fd,
+            self.path.join("vms").join(name).join(stage),
+        ))
+    }
+    pub(crate) fn owner_vm_disk_clean_stage(
+        &self,
+        name: &str,
+        stage: &str,
+        vm_identity: (u64, u64),
+        stage_fd: &File,
+    ) -> Result<()> {
+        if !stage.starts_with("disk-shrink-")
+            || stage.len() != 44
+            || !stage[12..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(Error::Invalid);
+        }
+        let vm = self.mount_vm(name)?;
+        let leaf = cstring(stage.as_bytes())?;
+        if checked_dir(&vm, true)? != vm_identity
+            || checked_dir(&mount_dir(&vm, &leaf)?, true)? != checked_dir(stage_fd, true)?
+        {
+            return Err(bad());
+        }
+        fs::remove_dir_all(self.path.join("vms").join(name).join(stage))?;
+        Ok(())
+    }
     pub(crate) fn owner_vm_mount_stage(
         &self,
         name: &str,

@@ -1,6 +1,8 @@
 //! Loopback-only Rust owner. No desktop, worker or guest operation dispatch.
 #[path = "dispatch_http.rs"]
 mod dispatch_http;
+#[path = "privacy_ip.rs"]
+mod privacy_ip;
 #[path = "shell_proposal_http.rs"]
 mod shell_proposal_http;
 use crate::desktop_authority::{
@@ -57,6 +59,17 @@ impl Owner {
     fn execute(&self, data: Value, permit: OwnerPermit) -> Result<Reply> {
         let reply = match data["operation"].as_str().ok_or(Error::Invalid)? {
             "host-command-stop" => self.stops.request(data, permit)?,
+            "global-filter-public-ip" => {
+                if data["name"] != "" || data["confirm"] != true
+                    || data["regions"] != json!(["EU","RU"])
+                    || data.as_object().is_none_or(|o| o.len() != 4) {
+                    return Err(Error::Invalid);
+                }
+                self.lock()?.setup_root()?;
+                let addresses = privacy_ip::lookup()?;
+                self.lock()?.setup_root()?;
+                addresses
+            }
             "onboarding-status" => {
                 if data["name"] != "" || data.as_object().is_none_or(|o| o.len() != 2) { return Err(Error::Invalid); }
                 let _lease = self.base_preparation.try_lock().map_err(|_| Error::Project("Setup preparation already running"))?;

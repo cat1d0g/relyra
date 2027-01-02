@@ -323,8 +323,8 @@ pub fn validate_resources(memory: u32, cpus: u32) -> Result<(), &'static std::ff
     if !(1..=8).contains(&cpus) {
         return Err(c"Выберите от 1 до 8 виртуальных процессоров");
     }
-    if !matches!(memory, 1024 | 2048 | 4096 | 8192) {
-        return Err(c"Выберите 1, 2, 4 или 8 ГиБ оперативной памяти");
+    if !(1024..=8192).contains(&memory) || memory % 1024 != 0 {
+        return Err(c"Выберите от 1 до 8 ГБ оперативной памяти с шагом 1 ГБ");
     }
     Ok(())
 }
@@ -648,11 +648,11 @@ mod settings_tests {
         for size in [2, 3, 1024, 1025, u64::MAX] {
             assert_eq!(valid_disk_size(size), matches!(size, 3 | 1024));
         }
-        for memory in [0, 1024, 2048, 3072, 4096, 8192, u32::MAX] {
+        for memory in [0, 1023, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 7168, 8192, 8193, 9216, u32::MAX] {
             for cpus in 0..=9 {
                 assert_eq!(
                     validate_resources(memory, cpus).is_ok(),
-                    matches!(memory, 1024 | 2048 | 4096 | 8192) && (1..=8).contains(&cpus)
+                    (1024..=8192).contains(&memory) && memory % 1024 == 0 && (1..=8).contains(&cpus)
                 );
             }
         }

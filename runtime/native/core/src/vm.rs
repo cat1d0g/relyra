@@ -216,6 +216,14 @@ impl HostTarget {
         }
         .args()
     }
+
+    /// Create only the first isolated adapter, with the CPU paused. Reuse
+    /// the device definition of a clean boot, without any guest storage.
+    pub fn nic_probe_args(&self, binary: &str) -> Result<Vec<String>, i32> {
+        let mut args = self.smoke_args(binary)?;
+        args.extend(network_args(1, 0, 0, true, None).ok_or(-4)?);
+        Ok(args)
+    }
 }
 
 // JSON string quoting is deliberately limited to strings. Block driver, node

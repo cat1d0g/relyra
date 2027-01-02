@@ -36,7 +36,7 @@ async function stop(){
 function reject(){
  const result=spawnSync(launcher,["0"],{env,timeout:12000,encoding:"utf8"});
  assert(!result.error&&result.status!==0,"unsafe fixture readmission");
- assert.match(result.stderr,/recovery requires a host restart/);
+ assert.match(result.stderr,/recovery needs confirmation in a terminal/);
 }
 function simulatePriorBoot(){
  // This is a private synthetic state after all old test processes drained.

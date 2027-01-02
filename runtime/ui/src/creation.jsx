@@ -1,18 +1,47 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { creationResourceFields } from "./resource-controls.jsx";
 import {
   Card,
   Field,
   Actions,
   Action,
-  Fold,
   Stack,
+  Glyph,
+  MotionList,
   present,
   labelled,
   control,
-  feedbackText,
   input,
   options,
   number,
+  useRuntime,
 } from "./components.jsx";
+function VmCreation({makeFields,available,empty,dependencyCard,editing,onEditingChange}) {
+  const session=useRuntime(), previous=useRef(editing);
+  const [draft,setDraft]=useState(()=>({key:0,fields:makeFields()}));
+  useLayoutEffect(()=>{
+    if(previous.current&&!editing)setDraft(old=>({key:old.key+1,fields:makeFields()}));
+    previous.current=editing;
+  },[editing]);
+  function open(){if(available&&!session.busy)onEditingChange(true);}
+  function cancel(){if(!session.busy)onEditingChange(false);}
+  return <section className={"stack vm-creation-section"+(empty?" is-empty":"")}>
+    {dependencyCard}
+    <MotionList resize items={[
+      ...(empty?[<Card key="empty-vms" data-motion-key="empty-vms" className="empty vm-empty" hidden={editing}>
+        <Glyph name="vms"/>
+        <h3>Пока нет виртуальных машин</h3>
+        <p>Создайте первую VM для работы с ИИ-агентами.</p>
+        <Action primary direct run={open} disabled={!available}><Glyph name="+"/> Создать VM</Action>
+      </Card>]:[]),
+      <Card key="create-vm" data-motion-key="create-vm" id="vm-create-editor" className="vm-create-editor" hidden={!editing}>
+        <div className="project-row"><h3>Создать VM</h3><span className="project-spacer"/><Action direct run={cancel} disabled={session.busy} variant="textbtn">Отмена</Action></div>
+        <div key={draft.key} className="vm-create-draft">{draft.fields}</div>
+      </Card>,
+    ]}/>
+  </section>;
+}
+
 export function creationFeatures(session) {
   const { api, apply, load, globalProjects, globalMounts, progress } = session;
   function mounts(existing, onChange = () => {}) {
@@ -83,7 +112,7 @@ export function creationFeatures(session) {
   function hw(vm = {}) {
     const cpu = number(1, 8, vm.cpus ?? 2),
       ram = options(
-        [1, 2, 4, 8].map((n) => [n * 1024, n + " ГиБ"]),
+        Array.from({length: 8}, (_, i) => [(i + 1) * 1024, (i + 1) + " ГБ"]),
         vm.memory_mib ?? 4096,
       );
     return {
@@ -99,8 +128,7 @@ export function creationFeatures(session) {
       }),
     };
   }
-  function creationForm() {
-    let updatePaseoOpt = () => {};
+  function creationFields() {
     const d = session.catalog.qemu.vm_defaults || {
       cpus: 2,
       memory: 4096,
@@ -111,50 +139,18 @@ export function creationFeatures(session) {
         timezone: "utc",
       },
     };
-    const suffix = input("demo"),
-      size = number(3, 1024, d.disk_gib),
-      h = hw({
-        cpus: d.cpus,
-        memory_mib: d.memory,
-      }),
-      m = globalProjects() ? null : mounts([], () => updatePaseoOpt());
+    const suffix = control("input",{type:"text",placeholder:"Введите название",value:"",autoComplete:"off",spellCheck:false}),
+      allocation = creationResourceFields(d),
+      m = globalProjects() ? null : mounts([]);
     const supported = session.catalog.qemu.capabilities?.local_ssh === true;
     const initialEnvironment =
       session.catalog.qemu.capabilities?.vm_environment === true
         ? session.environmentFields(d.environment)
         : null;
-    const management = control("input", {
-      type: "checkbox",
-      checked: !!initialEnvironment && supported,
-      disabled: !supported,
-    });
-    const paseoFirstSupported = session.catalog.qemu.capabilities?.paseo_first_boot === true;
-    const paseoFirst = control("input", {
-      type: "checkbox",
-      checked: false,
-    });
-    const paseoFirstHint = feedbackText("");
+    const paseoAutoSupported = session.catalog.qemu.capabilities?.paseo_first_boot_auto === true;
     const selectedMounts = () => (m ? m.get() : globalMounts());
-    const knownPaseoMissing = session.setup !== null && session.setup.paseo !== "ready";
-    const canPaseoFirst = () =>
-      paseoFirstSupported &&
-      supported &&
-      management.checked &&
-      selectedMounts().length === 0 &&
-      !knownPaseoMissing;
-    updatePaseoOpt = () => {
-      paseoFirst.disabled = !canPaseoFirst();
-      if (paseoFirst.disabled) paseoFirst.checked = false;
-      paseoFirstHint.content = knownPaseoMissing
-        ? "Сначала подготовьте и проверьте кеш Paseo в разделе «Paseo»."
-        : !supported || !management.checked
-          ? "Включите локальное SSH-управление."
-          : selectedMounts().length
-            ? "На первый запуск не должны подключаться проекты и общие папки."
-            : "Runtime дополнительно проверит отсутствие подключений Skills и других ресурсов.";
-    };
-    management.on("change", updatePaseoOpt);
-    updatePaseoOpt();
+    const network = session.catalog.qemu.capabilities?.approved_proxy === true && session.catalog.qemu.capabilities?.persistent_vm_preferences === true
+      ? session.proxyFieldsFor(null,{segmented:true}) : null;
     const needsBase = session.catalog.qemu.image_ready !== true;
     const baseSupported = session.catalog.qemu.capabilities?.image_prepare === true;
     const baseSource = options(
@@ -171,54 +167,24 @@ export function creationFeatures(session) {
     baseSource.on("change", () => {
       basePathField.hidden = baseSource.value !== "local";
     });
-    const create = (
-      <Fold title="Создать VM">
+    const fields = (
+      <div className="vm-create-form">
+        <div className="vm-create-body">
         <Field label="Название VM" model={suffix} />
-        <div className="default-resources">
-          {h.view}
-          <Field label="Диск, ГиБ" model={size} />
-        </div>
-        {present(
-          initialEnvironment
-            ? [
-                <h3>Регион, язык и время</h3>,
-                initialEnvironment.view,
-                <p>
-                  Окружение будет применено автоматически при первом запуске. Для этого необходим локальный
-                  канал SSH.
-                </p>,
-              ]
-            : [],
-        )}
-        <label className="check-option">
-          {present(management)}
-          {" Локальное SSH-управление"}
-        </label>
-        <p>
-          {supported
-            ? "Только при создании VM. Подключение с компьютера к Ubuntu через loopback; выход VM в интернет не включается."
-            : "Локальное SSH-управление пока недоступно в Runtime."}
-        </p>
-        {present(
-          paseoFirstSupported
-            ? [
-                <label className="check-option">
-                  {present(paseoFirst)}
-                  {" Подготовить пакеты Paseo при первом запуске"}
-                </label>,
-                <p>
-                  {session.catalog.qemu.capabilities?.onboarding === true
-                    ? "Проверенный кеш пакетов можно подготовить в разделе «Paseo». Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются."
-                    : "Проверенный локальный кэш пакетов должен быть предварительно импортирован офлайн-командой CLI. Runtime подготовит пакеты только в новой изолированной VM; демон не запустится, аккаунты и провайдеры не настраиваются."}
-                </p>,
-                ...(session.catalog.qemu.capabilities?.onboarding === true
-                  ? [<Action run={() => load("paseo")}>Открыть настройки Paseo</Action>]
-                  : []),
-                paseoFirstHint,
-              ]
-            : [],
-        )}
-        {present(m ? [m.view] : [<p>Папки подключаются по общим настройкам в разделе «Проекты».</p>])}
+        <section className="vm-create-group">
+          <h3>Ресурсы</h3>
+          {allocation.view}
+        </section>
+        {initialEnvironment && <section className="vm-create-group">
+          <h3>Регион, язык и время</h3>
+          {initialEnvironment.view}
+        </section>}
+        {network&&<div className="vm-isolation-section vm-create-network">
+          <h3>Сеть</h3>
+          {network.view}
+        </div>}
+        {!supported && <p>Локальное SSH-управление недоступно в текущем Runtime.</p>}
+        {present(m?.view)}
         {present(
           needsBase && baseSupported
             ? [
@@ -231,24 +197,18 @@ export function creationFeatures(session) {
                 <Field label="Источник" model={baseSource} />,
                 basePathField,
               ]
-            : [
-                <p>
-                  {needsBase
-                    ? "Нужен проверенный базовый образ в локальном кеше Runtime."
-                    : "Базовый образ в кеше. Runtime проверит контрольную сумму при создании VM."}
-                </p>,
-              ],
+            : needsBase ? [<p>Нужен проверенный базовый образ Ubuntu.</p>] : [],
         )}
+        </div>
+        <div className="vm-create-footer">
         <Action
           run={async () => {
+            const resources = allocation.get();
             const environment = initialEnvironment?.get();
-            if (environment && !management.checked && Object.values(environment).some((v) => v !== "utc"))
+            if (environment && !supported && Object.values(environment).some((v) => v !== "utc"))
               throw Error("Для применения выбранного окружения включите локальное SSH-управление.");
-            const requestedPaseo = paseoFirst.checked;
-            if (requestedPaseo && !canPaseoFirst())
-              throw Error(
-                "Подготовка Paseo при первом запуске требует локального SSH и отсутствия подключённых папок.",
-              );
+            const route=network?.get()||null;
+            if(route && !(await session.ask("Создать VM с этим прокси? Используйте доверенный прокси. Прямое подключение останется заблокированным." + (route.credentials ? " Реквизиты хранятся на компьютере без шифрования, не передаются VM и не шифруются при передаче до прокси." : ""))))return;
             if (needsBase && baseSupported) {
               const source = baseSource.value,
                 path = basePath.value.trim();
@@ -274,19 +234,19 @@ export function creationFeatures(session) {
             if (globalProjects() && !session.catalog.project_groups_active) {
               await api("project-groups-init");
             }
-            const configured = !!environment && management.checked;
-            if (requestedPaseo && (!paseoFirst.checked || !canPaseoFirst()))
-              throw Error("Параметры подготовки Paseo изменились. Проверьте форму и повторите создание.");
-            await apply(configured ? "qemu-create-configured" : "qemu-create", "lyra-qemu-" + suffix.value, {
-              ...h.get(),
-              disk_gib: size.valueAsNumber,
+            const configured = !!environment && supported;
+            const mountsForVm = selectedMounts();
+            const requestedPaseo = paseoAutoSupported && supported && !route && mountsForVm.length === 0;
+            const operation=configured ? "qemu-create-configured" : "qemu-create", name="lyra-qemu-"+suffix.value;
+            const payload={
+              ...resources,
               network: "offline",
               ...(supported
                 ? {
-                    ssh: management.checked,
+                    ssh: true,
                   }
                 : {}),
-              projects: selectedMounts(),
+              projects: mountsForVm,
               ...(configured
                 ? {
                     environment,
@@ -294,35 +254,65 @@ export function creationFeatures(session) {
                 : {}),
               ...(requestedPaseo
                 ? {
-                    paseo_first_boot: true,
+                    paseo_first_boot: "auto",
                   }
                 : {}),
-            });
+            };
+            // The Create action also authorizes the first start. The VM is
+            // always created offline and a selected proxy must be persisted
+            // and confirmed before any start request is issued.
+            session.requireNoHostPlan();
+            progress.content="Создание VM…";
+            const findVm = data => (data?.qemu?.vms ?? data?.vms)?.find(vm=>vm.name===name);
+            const created = await api(operation,name,payload);
+            if(findVm(created)?.state!=="Stopped"){
+              await load();
+              throw Error("Не удалось подтвердить создание остановленной VM. Автозапуск не выполнен.");
+            }
+            const matchesSaved = vm => {
+              const saved=vm?.preferences?.proxy;
+              return route ? !!saved && saved.protocol===route.protocol && saved.proxy_port===route.proxy_port && saved.proxy_host===route.proxy_host && !!saved.authenticated===!!route.credentials : !saved;
+            };
+            if(route){
+              progress.content="Сохранение прокси…";
+              network.clear();
+              try {await api("qemu-network-save",name,{route});}catch{}
+            }
+            // Read back current stopped state before starting, including when
+            // the save receipt is uncertain. Never fall back to offline or
+            // retry the save/start when the selected route is not confirmed.
+            let current;
+            try{current=findVm(await api("catalog"));}catch{}
+            if(current?.state!=="Stopped"||!matchesSaved(current)){
+              try{await load();}catch{}
+              throw Error(route ? "VM создана. Не удалось подтвердить сохранение прокси; автозапуск не выполнен." : "VM создана. Не удалось подтвердить её настройки; автозапуск не выполнен.");
+            }
+            progress.content="Запуск VM…";
+            try{await api("qemu-action",name,{action:"start"});}catch{}
+            await load();
+            if(findVm(session.catalog)?.state!=="Running")
+              throw Error("VM создана, но запуск не подтверждён. Проверьте её состояние перед повторным запуском.");
+            session.notice(route?"VM создана и запущена с сохранённым прокси.":"VM создана и запущена.");
           }}
           disabled={session.catalog.qemu.available === false}
           primary={true}
         >
           Создать
         </Action>
-      </Fold>
-    );
-    return (
-      <section className="stack">
-        <div className="vm-intro">
-          <h3>Локальные VM</h3>
-          <span>Ubuntu · новые VM создаются без сети</span>
         </div>
-        {session.catalog.qemu.available === false && (
-          <Card>
-            <p>Не найдены зависимости для создания VM.</p>
-            <Action run={() => load("setup")} primary>
-              Открыть настройку
-            </Action>
-          </Card>
-        )}
-        {create}
-      </section>
+      </div>
     );
+    return fields;
+  }
+  function creationForm(editing,onEditingChange) {
+    const empty=session.catalog.qemu.vms.length===0 && !(session.catalog.qemu.errors || []).length;
+    const available=session.catalog.qemu.available!==false;
+    return <VmCreation makeFields={creationFields} available={available} empty={empty} editing={editing} onEditingChange={onEditingChange} dependencyCard={!available&&(
+      <Card className="vm-create-dependencies">
+        <p>Не найдены зависимости для создания VM.</p>
+        <Action run={()=>load("setup")} primary>Открыть настройку</Action>
+      </Card>
+    )}/>;
   }
   return { mounts, hw, creationForm };
 }

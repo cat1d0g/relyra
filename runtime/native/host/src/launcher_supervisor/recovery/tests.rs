@@ -152,3 +152,69 @@ fn copied_record_and_replaced_marker_are_rejected() {
     assert!(recover(&mut g, Some(&boot('b'))).is_err());
     assert!(marker.exists());
 }
+
+#[test]
+fn same_boot_confirmation_is_required_and_only_retires_snapshot() {
+    let f = Fixture::new();
+    let snap = f.snapshot();
+    let mut g = f.guard();
+    let current = boot('a');
+    f.mark(&g, Some(&current));
+    assert!(recover_with(&mut g, Some(&current), |_| Ok(false)).is_err());
+    assert!(f.0.join(&snap).exists());
+    assert!(recover_with(&mut g, Some(&current), |_| Err(BUSY)).is_err());
+    assert!(f.0.join(&snap).exists());
+    recover_with(&mut g, Some(&current), |_| Ok(true)).unwrap();
+    assert!(!f.0.join(&snap).exists());
+    assert!(!f.0.join(".runtime-cleanup-required").exists());
+    assert_eq!(
+        fs::read(f.0.join("vms/preserved.qcow2")).unwrap(),
+        b"synthetic disk data"
+    );
+}
+
+#[test]
+fn open_files_of_any_other_process_or_uncertain_scan_blocks_recovery() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = |status, stdout: &[u8], stderr: &[u8]| std::process::Output {
+        status: std::process::ExitStatus::from_raw(status),
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+    };
+    assert!(only_our_open_files(&output(0, b"42\n", b""), 42));
+    assert!(!only_our_open_files(&output(0, b"42\n43\n", b""), 42));
+    assert!(!only_our_open_files(&output(0, b"", b""), 42));
+    assert!(only_our_open_files(&output(256, b"42\n", b""), 42));
+    assert!(!only_our_open_files(&output(512, b"42\n", b""), 42));
+    assert!(!only_our_open_files(&output(0, b"42\n", b"warning"), 42));
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn actual_open_file_probe_detects_other_process() {
+    use std::io::{BufRead, BufReader};
+    let f = Fixture::new();
+    let g = f.guard();
+    let _owner = owner_lock(&g).unwrap();
+    assert!(state_is_idle(&g));
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "exec 3<\"$1\"; printf 'ready\n'; exec /bin/sleep 30",
+            "sh",
+        ])
+        .arg(f.0.join("vms/preserved.qcow2"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    let idle = state_is_idle(&g);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(ready.trim(), "ready");
+    assert!(!idle);
+    assert!(state_is_idle(&g));
+}

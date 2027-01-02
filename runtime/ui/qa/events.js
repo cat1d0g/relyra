@@ -14,12 +14,13 @@ function bind(build) {
         click: props.onClick,
         input: props.onInput,
         change: props.onChange ?? props.onBlur,
+        paste: props.onPaste,
       })) {
         if (!callback) continue;
-        node.handlers[event] = () => {
+        node.handlers[event] = (extra = {}) => {
           let result;
           flushSync(() => {
-            result = callback({ target: node, currentTarget: node });
+            result = callback({ target: node, currentTarget: node, ...extra });
           });
           return Promise.resolve(result).finally(() => flushSync(() => {}));
         };

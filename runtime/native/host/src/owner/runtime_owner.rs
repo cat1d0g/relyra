@@ -215,8 +215,15 @@ impl RuntimeOwner {
                 .pending
                 .contains(&lyra_runtime_core::vm_lifecycle::Device::Region);
             let ssh = record.ssh_port.filter(|_| record.hardware.ssh);
+            let mut public = record.public();
+            // Live allocation changes while a QEMU process runs. Sample the
+            // pinned image files, never run a guest command or reuse stale bytes.
+            if !matches!(&status, OwnerVmStatus::Stopped) {
+                let allocation = self.root.disk_geometry(name).ok().filter(|g|record.geometry.as_ref().is_some_and(|expected|expected.same(g))).map(|g|g.allocated);
+                public["disk_allocated_bytes"] = json!(allocation);
+            }
             let view = management_view::vm_view(
-                record.public(),
+                public,
                 ManagementObservation {
                     status: &status,
                     boot: &boot,

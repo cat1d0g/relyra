@@ -20,7 +20,7 @@ const home=join(root,'home'),installation=join(root,'relyra'),state=join(install
 fs.mkdirSync(home,{mode:0o700});
 const bundle=fs.realpathSync(join(dist,'bundle'));
 const pin=createHash('sha256').update(fs.readFileSync(join(bundle,'bundle.json'))).digest('hex');
-const env={HOME:home,TMPDIR:root,PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'};
+const env={HOME:home,RELYRA_SHOW_OWNER_LINK:"1",TMPDIR:root,PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'};
 const guestRoot='/home/ubuntu/relyra-paseo-connection-test';
 const guestP='/home/ubuntu/.local/share/relyra/paseo-0.22.4';
 const guestFake=guestP+'/opt/paseo/packages/server/dist/server/server/test-utils/fake-agent-client.js';

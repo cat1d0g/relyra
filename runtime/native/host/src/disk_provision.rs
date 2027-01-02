@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod shrink;
 const RESERVE: u64 = GIB / 2;
 const BASE: &str = "base.qcow2";
 const OVERLAY: &str = "overlay.qcow2";

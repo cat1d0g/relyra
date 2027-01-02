@@ -24,11 +24,15 @@ export function paseoGuestFeatures(session) {
       ambiguous:
         "Paseo: результат подготовки не подтверждён. Автоматического повтора не будет; проверьте состояние вручную.",
     };
-    return typeof state === "string" && Object.hasOwn(labels, state) ? <p>{labels[state]}</p> : null;
+    if (typeof state === "string" && Object.hasOwn(labels, state)) return <p>{labels[state]}</p>;
+    if (session.catalog.qemu.capabilities?.paseo_first_boot_auto === true)
+      return <p>{vm.preferences?.proxy || vm.approved_proxy ? "Paseo: подключение через прокси пока не поддерживается." : "Paseo: пакеты ещё не подготовлены."}</p>;
+    return null;
   }
   function paseoStageCard(vm) {
     const cap = session.catalog.qemu.capabilities;
     if (cap?.paseo_package_stage !== true) return null;
+    if (cap?.paseo_first_boot_auto === true && ["pending", "staged"].includes(vm.preferences?.paseo_first_boot?.state)) return null;
     const supported = cap.local_ssh === true;
     const running = vm.state === "Running" && vm.console === true;
     const isolated =
@@ -65,7 +69,7 @@ export function paseoGuestFeatures(session) {
         if (
           !(await ask(
             "Подготовить проверенные локальные пакеты Paseo в VM «" +
-              vmTitle(vm.name) +
+              vmTitle(vm) +
               "»? Демон и провайдеры не запускаются и не настраиваются. Интернет VM не включается.",
           ))
         )
@@ -206,7 +210,7 @@ export function paseoGuestFeatures(session) {
           !allowed ||
           !(await ask(
             "Запустить локальный daemon Paseo в VM «" +
-              vmTitle(vm.name) +
+              vmTitle(vm) +
               "» и открыть канал только к нему? Аккаунты и провайдеры не настраиваются.",
           ))
         )

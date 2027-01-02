@@ -2,6 +2,7 @@
 //! original LivePool exclusively; a restart consumes a single launch plan.
 use super::*;
 use crate::owner::approved_proxy::{Link, Route};
+use crate::owner::guest_mac;
 use crate::owner::vm_shell_proposal::binding::{Binding, Selection, MAX_BINDINGS};
 use crate::{
     desktop_authority::{
@@ -459,7 +460,14 @@ impl LivePool {
             {
                 return Err(STALE);
             }
-            self.pool.qmp.direct_continue(&state, &vm.handle)
+            // Before the CPU runs, this is QEMU's initial adapter address.
+            // Failure to persist optional preview data must not prevent boot.
+            let address = self.pool.qmp.direct_guest_mac(&state, &vm.handle)?;
+            self.pool.qmp.direct_continue(&state, &vm.handle)?;
+            if let Some(address) = address {
+                let _ = guest_mac::remember(&state, plan.record(), address, false);
+            }
+            Ok(())
         })();
         self.finish_start(name, vm, result)
     }
@@ -836,8 +844,7 @@ impl LivePool{
         self.proposal_binding(name,generation)?.view(&current)
     }
     /// Exact path aliases from the active generation's acknowledged mounts.
-    /// Stopped previews use only the verified saved plan; no guest identity
-    /// information is read or substituted.
+    /// Stopped previews use only the verified saved plan.
     pub(in crate::owner) fn filter_mount_paths(&mut self,name:&str,generation:Option<u64>)->Result<Vec<crate::owner::lyra_filter::MountPath>>{
         use crate::owner::lyra_filter::MountPath;
         self.verify_owner()?;
@@ -865,15 +872,71 @@ impl LivePool{
             Ok(plan.record().shares.iter().filter_map(MountPath::from_share).collect())
         }else{Err(STALE)}
     }
+    pub(in crate::owner) fn probe_privacy_mac(&mut self, name: &str) -> Result<Value> {
+        self.verify_owner()?;
+        if self.live.contains_key(name) || self.failed_cleanup.contains(name) {
+            return Err(STOPPED);
+        }
+        let record = self.pool.admitted(name)?;
+        let state = self.state();
+        if let Some((address, _)) = guest_mac::cached(&state, &record) {
+            return Ok(json!({"mac":address}));
+        }
+        let address = self.pool.qmp.probe_stopped_mac(&state, &self.supervisor, name)?;
+        self.verify_owner()?;
+        if !self.pool.admitted(name)?.same(&record) { return Err(STALE); }
+        guest_mac::remember(&state, &record, address.clone(), true)?;
+        Ok(json!({"mac":address}))
+    }
+
+    pub(in crate::owner) fn privacy_context(
+        &mut self,
+        name: &str,
+        generation: Option<u64>,
+        settings: &crate::owner::local::vm_preferences::Preferences,
+        policy: Option<&crate::owner::lyra_filter::PrivacyPolicy>,
+    ) -> Result<crate::owner::lyra_filter::PrivacyContext> {
+        let mounts = self.filter_mount_paths(name, generation)?;
+        let mut mac_status = None;
+        let guest_mac = if !policy.is_some_and(|p| p.needs_guest_mac()) {
+            None
+        } else if let Some(vm) = self.live.get(name) {
+            let state = self.state();
+            mac_status = Some("live");
+            self.pool.qmp.direct_guest_mac(&state, &vm.handle)?
+        } else {
+            let cached = guest_mac::cached(&self.state(), self.pool.record(name)?);
+            mac_status = Some(match &cached {
+                Some((_, true)) => "estimated",
+                Some((_, false)) => "observed",
+                None => "missing",
+            });
+            cached.map(|(address, _)| address)
+        };
+        let record = self.pool.record(name)?;
+        // A live VM may have a one-boot proxy, a pending route change, or a
+        // revoked link. Never report a future route for the current boot.
+        let proxy_ip = match self.live.get(name) {
+            Some(vm) => vm.clean.as_ref().and_then(|r| r.proxy.as_ref()).and_then(Link::active_address),
+            None => settings.route(record)?.map(|route| route.address()),
+        };
+        Ok(crate::owner::lyra_filter::PrivacyContext {
+            vm_name: Some(record.name.clone()),
+            guest_mac,
+            mac_status,
+            proxy_ip,
+            mounts,
+        })
+    }
     pub(in crate::owner) fn vm_proposal_report(&mut self,name:&str,generation:u64,project:&str,id:&str,outcome:&str,owner_text:Option<&str>)->Result<Value>{
         if self.proposal_binding(name,generation)?.project()!=project{return Err(STALE);}
         let current=self.vm_proposal_attachment(name,generation,project)?;
         let safe_text=if let Some(text)=owner_text{
             if !crate::owner::vm_shell_proposal::valid_owner_text(text){return Err(DENIED);}
-            let mounts=self.filter_mount_paths(name,Some(generation))?;
-            let record=self.pool.record(name)?;
-            let settings=crate::owner::local::vm_preferences::Preferences::load(&self.pool.store.state)?.filter_for(record);
-            Some(settings.apply_with_mounts(text,self.pool.store.home(),&crate::owner::lyra_filter::local_hostname(),&mounts))
+            let settings=crate::owner::local::vm_preferences::Preferences::load(&self.pool.store.state)?;
+            let context = self.privacy_context(name, Some(generation), &settings, settings.global_filter())?;
+            let record = self.pool.record(name)?;
+            Some(settings.filter_text(record,text,self.pool.store.home(),&crate::owner::lyra_filter::local_hostname(),&context))
         }else{None};
         self.proposal_binding(name,generation)?.report(&current,id,outcome,safe_text.as_deref())?;
         Ok(json!({"status":"owner-result-ready","execution_supported":false}))

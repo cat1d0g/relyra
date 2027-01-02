@@ -59,7 +59,13 @@ try{
  fs.chmodSync(join(cache,"images",fp),0o600);
  let api=await open();
  await api("qemu-create",{name,projects:[],network:"offline",ssh:false,paseo_first_boot:true},409);
- await api("qemu-create",{name,projects:[],network:"offline",ssh:true,paseo_first_boot:true});
+ assert.equal((await api("catalog")).qemu.capabilities.paseo_first_boot_auto,true);
+ const skipped="lyra-qemu-autoskip";
+ await api("qemu-create",{name:skipped,projects:[],network:"offline",ssh:false,paseo_first_boot:"auto"});
+ assert.equal((await api("qemu-catalog")).vms.find(v=>v.name===skipped).preferences.paseo_first_boot,null);
+ await api("qemu-remove",{name:skipped});
+ console.log("PASS automatic preparation skips ineligible VM without blocking creation");
+ await api("qemu-create",{name,projects:[],network:"offline",ssh:true,paseo_first_boot:"auto"});
  assert.deepEqual((await api("qemu-catalog")).vms.find(v=>v.name===name).preferences.paseo_first_boot,{state:"pending"});
  await close();api=await open();
  assert.deepEqual((await api("qemu-catalog")).vms.find(v=>v.name===name).preferences.paseo_first_boot,{state:"pending"});

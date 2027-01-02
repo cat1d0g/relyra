@@ -15,7 +15,7 @@ const pin=createHash("sha256").update(readFileSync(path.join(bundle,"bundle.json
 const base=mkdtempSync(path.join(realpathSync(tmpdir()),"relyra-install-test-"));
 const root=path.join(base,"relyra installation"),launcher=path.join(root,"relyra.command"),home=path.join(base,"home"),state=path.join(root,"state");
 mkdirSync(home,{mode:0o700});
-const env={HOME:home,TMPDIR:base,PATH:"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"};
+const env={HOME:home,RELYRA_SHOW_OWNER_LINK:"1",TMPDIR:base,PATH:"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"};
 let child,exit,clean=false;
 const call=(app,args,more={})=>spawnSync(app,args,{env,timeout:30000,...more});
 function install(dest,p=pin){return call(exe,["install-layout",bundle,p,dest]);}

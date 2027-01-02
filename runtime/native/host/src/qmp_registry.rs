@@ -140,7 +140,7 @@ impl Owned {
             // emergency abort path remains available, but ends the lease.
             if op == "qmp-abort" {
                 job.invalidate();
-            } else if matches!(op, "qmp-activate" | "qmp-shutdown") || (op == "qmp-request"
+            } else if matches!(op, "qmp-activate" | "qmp-shutdown" | "direct-read-mac") || (op == "qmp-request"
                 && h.get("command").and_then(Value::as_str) != Some("query-status"))
             {
                 return Err(Error::Project("Local diagnostic pending"));
@@ -159,6 +159,13 @@ impl Owned {
         let mut shutdown_limit = Duration::ZERO;
         let (phase, limit) = match op {
             "qmp-ready" if !self.failed && !self.ready => (Phase::Greeting, RESPONSE_TIME),
+            // Internal direct-owner read only. Neither execute_raw nor the
+            // public qmp-request command allowlist accepts this operation.
+            #[cfg(unix)]
+            "direct-read-mac" if self.owner == DIRECT_OWNER && !self.managed && self.ready && !self.failed => {
+                self.send("query-rx-filter", ticket)?;
+                (Phase::Response, RESPONSE_TIME)
+            }
             "qmp-request" if self.ready && !self.failed => {
                 let cmd = text(h, "command")?;
                 if !matches!(cmd, "cont" | "query-status" | "system_powerdown")

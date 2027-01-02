@@ -16,9 +16,11 @@ import { createSession } from "./session.js";
 import { vmProposalContext } from "./contracts.js";
 import { Setup } from "./setup.jsx";
 import { Updates } from "./updates.jsx";
+import { GlobalPrivacy } from "./privacy.jsx";
 
 const sections = {
   projects: "Проекты",
+  privacy: "Приватность",
   vms: "Виртуальные машины",
   host: "Host Shell",
   approvals: "Подтверждения",
@@ -49,7 +51,7 @@ function Rail({ tab, authorized }) {
           {version&&<small className="brand-version" title="Установленная версия">v{version}</small>}
         </div>
         <nav ref={nav} aria-label="Разделы Runtime">
-          {Object.entries(sections).map(([id, label]) => (
+          {Object.entries(sections).filter(([id])=>id!=="privacy"||catalog?.qemu.capabilities?.global_privacy===true).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -116,7 +118,7 @@ function Projects({ imported, renderMain, revision }) {
       {grouped && renderMain ? <>
         <div className="projects-list-heading">{present(panels[1])}</div>
         <div className="projects-list-scroll" role="region" aria-label="Список проектов" tabIndex={0}>
-          <MotionList className="projects-list" items={panels.slice(2)}/>
+          <MotionList className="projects-list" items={panels.slice(3)}/>
         </div>
       </> : present(panels)}
     </>
@@ -124,17 +126,17 @@ function Projects({ imported, renderMain, revision }) {
   if (!grouped || !renderMain) return content;
   return (
     <>
-      {renderMain(content)}
+      {renderMain(content,present(panels[2]))}
       <section className="shared-folders-panel" aria-label="Общие папки">
         {present(panels[0])}
       </section>
     </>
   );
 }
-function Machines() {
+function Machines({vmCreationOpen,onVmCreationChange}) {
   const session = useRuntime();
   const { vms, errors = [] } = session.catalog.qemu;
-  const [form] = useState(() => session.creationForm());
+  const form=session.creationForm(vmCreationOpen,onVmCreationChange);
   return (
     <>
       {form}
@@ -167,6 +169,7 @@ function Paseo() {
 }
 const pages = {
   projects: Projects,
+  privacy: GlobalPrivacy,
   vms: Machines,
   host: Host,
   approvals: RequestList,
@@ -194,6 +197,10 @@ const Backdrop = memo(BrandBackdrop);
 function App() {
   const session = useRuntime();
   const { tab, revision, authorized, progress, status, bad, dialog, imported } = useSnapshot(session.ui);
+  const [vmCreation,setVmCreation]=useState(null);
+  const [privacyHeader,setPrivacyHeader]=useState(null);
+  const vmCreationOpen=tab==="vms"&&vmCreation?.revision===revision&&vmCreation.open;
+  const onVmCreationChange=open=>{if(!session.busy)setVmCreation({revision,open:!!open});};
   const title = useRef(null);
   const workspace = useRef(null), exitLayer = useRef(null), priorCommon = useRef(null);
   const previous = useRef(tab);
@@ -201,7 +208,7 @@ function App() {
   const contentNodes=()=>[...workspace.current?.querySelectorAll?.(":scope > main > .page-heading, :scope > main > .page") || []];
   useLayoutEffect(() => {
     session.beforeNavigate = next => {
-      if(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)return;
+      if(session.tab==="privacy"||window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)return;
       const main=workspace.current?.querySelector?.(":scope > main");
       if(!main?.getBoundingClientRect)return;
       const origin=main.getBoundingClientRect();
@@ -212,7 +219,7 @@ function App() {
         clone.inert=true;clone.setAttribute("aria-hidden","true");clone.removeAttribute("id");
         clone.querySelectorAll("dialog,.motion-ghosts").forEach(n=>n.remove());
         clone.querySelectorAll("[id],[data-motion-key]").forEach(n=>{n.removeAttribute("id");n.removeAttribute("data-motion-key");});
-        clone.querySelectorAll("input[type=password]").forEach(n=>{n.value="";n.removeAttribute("value");});
+        clone.querySelectorAll("input[type=password],input.proxy-secret,input.proxy-username").forEach(n=>{n.value="";n.removeAttribute("value");});
         Object.assign(clone.style,{position:"absolute",left:(rect.left-origin.left-main.clientLeft)+"px",top:(rect.top-origin.top-main.clientTop)+"px",width:rect.width+"px",height:rect.height+"px",margin:0,overflow:"hidden",opacity:window.getComputedStyle(node).opacity,pointerEvents:"none"});
         return {clone,scrolls};
       });
@@ -257,7 +264,7 @@ function App() {
   useEffect(() => () => session.dispose(), [session]);
   const Page = pages[tab];
   const heading = !authorized
-    ? "Нужна ссылка владельца"
+    ? "Нужна авторизация владельца"
     : !session.catalog
       ? "Каталог Runtime"
       : tab === "setup"
@@ -296,11 +303,13 @@ function App() {
     document.addEventListener("visibilitychange",refresh);
     return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
   },[hasCommonPanel,session,imported]);
-  const renderMain = children => (
+  const renderMain = (children,headerActions=null) => (
     <main id="workspace" tabIndex={-1} aria-busy={!!progress}>
       <header className="page-heading">
         <h1 className="title" ref={title} tabIndex={-1}>{heading}</h1>
-
+        {headerActions}
+        {tab==="privacy"&&authorized&&session.catalog&&<div className="privacy-page-actions" ref={setPrivacyHeader}/>}
+        {tab==="vms"&&authorized&&session.catalog&&<Action className={"project-icon-button vm-create-plus"+(vmCreationOpen?" enabled":"")} direct run={()=>onVmCreationChange(!vmCreationOpen)} disabled={session.catalog.qemu.available===false} title="Создать VM" aria-label="Добавить VM" aria-expanded={!!vmCreationOpen} aria-controls="vm-create-editor"><Glyph name="+"/></Action>}
       </header>
       <div className="page stack" key={hasCommonPanel ? "projects" : revision}>{children}</div>
       <div className="content-crossfade-layer" ref={contentLayer} aria-hidden="true"/>
@@ -323,12 +332,12 @@ function App() {
         ) : renderMain(
           !authorized ? (
             <Card>
-              <p>Откройте полную ссылку, напечатанную в терминале при запуске Runtime.</p>
+              <p>Запустите relyra.command, чтобы авторизовать этот браузер. После этого откройте обычный локальный адрес.</p>
             </Card>
           ) : !session.catalog ? (
             <Card><p>{progress ? "Загрузка каталога…" : "Каталог недоступен."}</p>{!progress&&<Action run={() => session.load()}>Повторить</Action>}</Card>
           ) : (
-            <PageBoundary><Page imported={imported}/></PageBoundary>
+            <PageBoundary><Page imported={imported} vmCreationOpen={!!vmCreationOpen} onVmCreationChange={onVmCreationChange} headerTarget={privacyHeader}/></PageBoundary>
           )
         )}
       </div>

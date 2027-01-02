@@ -2,7 +2,7 @@
 //! only against the pinned stopped VM, never mutating a running QEMU process.
 use super::LocalOwner;
 use crate::owner::approved_proxy::Route;
-use crate::owner::lyra_filter::Filter;
+use crate::owner::lyra_filter::{Filter, PrivacyContext, PrivacyPolicy};
 use crate::owner::vm_store::RegisteredVm;
 use crate::{
     desktop_authority::OwnerPermit,
@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 const PATH: &str = "vm-preferences.json";
+fn valid_display_name(name: &str) -> bool {
+    !name.is_empty() && name == name.trim() && name.len() <= 192 && name.chars().count() <= 80
+        && !name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Resources {
@@ -77,6 +81,8 @@ impl PaseoIntent {
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
     identity: (u64, u64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
     resources: Option<Resources>,
     // Exact Route input, private 0600 owner state. Never returned verbatim.
     proxy: Option<Value>,
@@ -125,6 +131,8 @@ pub(in crate::owner) struct Preferences {
     // Local owner selection only; no connection attributes or credentials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host_paseo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    global_filter: Option<PrivacyPolicy>,
 }
 impl Preferences {
     pub fn load(root: &StateRoot) -> Result<Self> {
@@ -134,6 +142,7 @@ impl Preferences {
                 entries: BTreeMap::new(),
                 defaults: None,
                 host_paseo: None,
+                global_filter: None,
             });
         };
         let p: Self =
@@ -143,11 +152,13 @@ impl Preferences {
             return Err(Error::Invalid);
         }
         if let Some(defaults) = &p.defaults { defaults.validate()?; }
+        if let Some(filter) = &p.global_filter { filter.validate()?; }
         if p.host_paseo.as_deref().is_some_and(|s|!crate::owner::paseo_host::path_text(s)){return Err(Error::Invalid);}
         for (name, e) in &p.entries {
             if !crate::vm_registry::valid_vm_name(name) {
                 return Err(Error::Invalid);
             }
+            if e.display_name.as_deref().is_some_and(|name| !valid_display_name(name)) { return Err(Error::Invalid); }
             if e.paseo_first_boot.as_ref().is_some_and(|i|!i.valid()){return Err(Error::Invalid);}
             if let Some(filter) = &e.filter {
                 filter.validate()?;
@@ -186,6 +197,14 @@ impl Preferences {
         if selection.as_deref().is_some_and(|s|!crate::owner::paseo_host::path_text(s)){return Err(Error::Invalid);}
         self.host_paseo=selection;self.save(root)
     }
+    pub(in crate::owner) fn global_filter(&self) -> Option<&PrivacyPolicy> { self.global_filter.as_ref() }
+    pub(super) fn set_global_filter(&mut self, root: &StateRoot, value: &Value) -> Result<Value> {
+        let filter: PrivacyPolicy = serde_json::from_value(value.clone()).map_err(|_| Error::Invalid)?;
+        filter.validate()?;
+        self.global_filter = Some(filter);
+        self.save(root)?;
+        Ok(json!({"global_filter":self.global_filter}))
+    }
     pub(super) fn defaults(&self) -> VmDefaults { self.defaults.clone().unwrap_or_default() }
     pub(super) fn set_defaults(&mut self, root: &StateRoot, value: &Value) -> Result<Value> {
         let defaults: Option<VmDefaults> = serde_json::from_value(value.clone()).map_err(|_| Error::Invalid)?;
@@ -209,6 +228,7 @@ impl Preferences {
             .entry(vm.name.clone())
             .or_insert_with(|| Entry {
                 identity: vm.dir,
+                display_name: None,
                 resources: None,
                 proxy: None,
                 filter: None,
@@ -221,6 +241,7 @@ impl Preferences {
         if e.identity != vm.dir {
             *e = Entry {
                 identity: vm.dir,
+                display_name: None,
                 resources: None,
                 proxy: None,
                 filter: None,
@@ -243,13 +264,15 @@ impl Preferences {
             .map(|r| Route::parse(r.clone()))
             .transpose()?;
         Ok(
-            json!({"resources":e.and_then(|e|e.resources.as_ref()),"proxy":route.map(|r|r.review()["route"].clone()),"filter":e.and_then(|e|e.filter.clone()).unwrap_or_default(),"filter_configured":e.is_some_and(|e|e.filter.is_some()),"environment":e.and_then(|e|e.environment.as_ref()),"environment_pending":e.and_then(|e|e.pending_environment.as_ref()),"environment_error":e.and_then(|e|e.environment_error.as_ref()),"environment_armed":e.is_some_and(|e|e.environment_armed),"paseo_first_boot":e.and_then(|e|e.paseo_first_boot.as_ref()).map(PaseoIntent::public)}),
+            json!({"display_name":e.and_then(|e|e.display_name.as_ref()),"resources":e.and_then(|e|e.resources.as_ref()),"proxy":route.map(|r|r.review()["route"].clone()),"filter":e.and_then(|e|e.filter.clone()).unwrap_or_default(),"filter_configured":e.is_some_and(|e|e.filter.is_some()),"environment":e.and_then(|e|e.environment.as_ref()),"environment_pending":e.and_then(|e|e.pending_environment.as_ref()),"environment_error":e.and_then(|e|e.environment_error.as_ref()),"environment_armed":e.is_some_and(|e|e.environment_armed),"paseo_first_boot":e.and_then(|e|e.paseo_first_boot.as_ref()).map(PaseoIntent::public)}),
         )
     }
-    pub(in crate::owner) fn filter_for(&self, vm: &RegisteredVm) -> Filter {
-        self.entry(vm)
-            .and_then(|e| e.filter.clone())
-            .unwrap_or_default()
+    pub(in crate::owner) fn filter_text(&self, vm:&RegisteredVm,text:&str,home:&std::path::Path,hostname:&str,context:&PrivacyContext)->String {
+        if let Some(policy)=&self.global_filter {
+            policy.apply_in(text,home,hostname,context)
+        } else {
+            self.entry(vm).and_then(|e|e.filter.clone()).unwrap_or_default().apply_with_mounts(text,home,hostname,&context.mounts)
+        }
     }
     pub fn route(&self, vm: &RegisteredVm) -> Result<Option<Route>> {
         self.entry(vm)
@@ -275,8 +298,17 @@ impl LocalOwner {
         let names = self.runtime.root.vm_names()?;
         // Never reuse settings for a VM that is deleted and recreated.
         prefs.entries.retain(|n, _| names.contains(n));
+        if data["operation"] == "qemu-filter-save" && prefs.global_filter.is_some() {
+            return Err(Error::Project("Настройки приватности общие для всех VM"));
+        }
         let e = prefs.entry_mut(&vm);
         match data["operation"].as_str() {
+            Some("qemu-name-save") => {
+                if !data.as_object().is_some_and(|o| o.len() == 3 && ["operation", "name", "display_name"].iter().all(|k| o.contains_key(*k))) { return Err(Error::Invalid); }
+                let title = data["display_name"].as_str().ok_or(Error::Invalid)?;
+                if !valid_display_name(title) { return Err(Error::Invalid); }
+                e.display_name = Some(title.to_owned());
+            }
             Some("qemu-resource-save") => {
                 if !data.as_object().is_some_and(|o| {
                     o.len() == 5
@@ -289,7 +321,7 @@ impl LocalOwner {
                 let r:Resources=serde_json::from_value(json!({"cpus":data["cpus"],"memory":data["memory"],"disk_gib":data["disk_gib"]})).map_err(|_|Error::Invalid)?;
                 r.validate()?;
                 if r.disk_gib < vm.geometry.as_ref().ok_or(Error::Invalid)?.gib {
-                    return Err(Error::Project("Уменьшение диска не поддерживается"));
+                    return Err(Error::Project("Сначала подтвердите и выполните уменьшение диска отдельно"));
                 }
                 e.resources = Some(r);
             }

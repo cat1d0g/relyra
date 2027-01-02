@@ -18,7 +18,7 @@ const home=join(root,'home'),installation=join(root,'relyra'),state=join(install
 fs.mkdirSync(home,{mode:0o700});
 const bundle=fs.realpathSync(join(dist,'bundle'));
 const pin=createHash('sha256').update(fs.readFileSync(join(bundle,'bundle.json'))).digest('hex');
-const env={HOME:home,TMPDIR:root,PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'};
+const env={HOME:home,RELYRA_SHOW_OWNER_LINK:"1",TMPDIR:root,PATH:'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'};
 let child,exit,api,success=false;
 const waitFor=async(f,ms,label)=>{const end=Date.now()+ms;while(Date.now()<end){try{if(await f())return;}catch{}await delay(500);}throw Error(label);};
 const isOpen=port=>new Promise(resolve=>{const s=net.connect(port,'127.0.0.1');s.once('connect',()=>{s.destroy();resolve(true);});s.once('error',()=>resolve(false));s.setTimeout(1500,()=>{s.destroy();resolve(false);});});

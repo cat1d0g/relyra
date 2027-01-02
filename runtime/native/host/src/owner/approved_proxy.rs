@@ -90,7 +90,7 @@ impl Route {
         }
         Ok(r)
     }
-    fn address(&self) -> Ipv4Addr { self.proxy_host.unwrap_or(Ipv4Addr::LOCALHOST) }
+    pub(super) fn address(&self) -> Ipv4Addr { self.proxy_host.unwrap_or(Ipv4Addr::LOCALHOST) }
     fn primary(&self) -> Destination { Destination { destination: self.destination.clone(), port: self.port } }
     fn select(&self, bytes: &[u8]) -> Option<Destination> {
         if self.policy.as_deref()==Some("upstream"){
@@ -334,6 +334,10 @@ impl Link {
             );
         }
         Ok(link)
+    }
+    pub(super) fn active_address(&self) -> Option<Ipv4Addr> {
+        (!self.state.stop.load(ORDER) && !self.workers.iter().any(|t| t.is_finished()))
+            .then(|| self.route.address())
     }
     pub(crate) fn view(&self) -> Value {
         let s = &self.state;

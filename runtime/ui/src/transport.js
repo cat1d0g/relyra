@@ -45,10 +45,20 @@ const operations = new Set([
   "qemu-configure-hardware",
   "qemu-configure-shares",
   "qemu-resize-disk",
+  "qemu-name-save",
   "qemu-resource-save",
   "qemu-network-save",
   "qemu-network-check",
+  "qemu-disk-usage",
+  "qemu-disk-shrink-assess",
+  "qemu-disk-shrink",
   "qemu-environment-save",
+  "global-filter-save",
+  "global-filter-preview",
+  "global-filter-results",
+  "global-filter-discover",
+  "global-filter-public-ip",
+  "global-filter-probe-mac",
   "qemu-filter-save",
   "qemu-filter-preview",
   "qemu-filter-discover",
@@ -118,6 +128,47 @@ export function ownerFromLink(browser, loc, history, storage) {
   }
   const owner = storage?.getItem(key);
   return valid(owner) ? owner : null;
+}
+// Remember an already-authorized browser for the current Runtime instance.
+// The browser token rotates at startup; a stale encrypted grant cannot be
+// opened by a different service that later occupies this loopback origin.
+const rememberedOwnerKey="relyra-owner-session-v1";
+const ownerTokenValid=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
+const hexBytes=hex=>Uint8Array.from(hex.match(/../g)||[],byte=>Number.parseInt(byte,16));
+const toHex=bytes=>Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join("");
+async function ownerCryptoKey(browser,cryptoImpl){
+  return cryptoImpl.subtle.importKey("raw",hexBytes(browser),"AES-GCM",false,["encrypt","decrypt"]);
+}
+export async function ownerForBrowser(browser,loc,history,tabStorage,persistent,cryptoImpl=globalThis.crypto){
+  if(!ownerTokenValid(browser))return null;
+  const explicit=!!loc.hash;
+  let owner=null;
+  try{owner=ownerFromLink(browser,loc,history,tabStorage);}catch{}
+  if(explicit&&!owner){
+    try{persistent?.removeItem(rememberedOwnerKey);}catch{}
+    return null;
+  }
+  if(!persistent||!cryptoImpl?.subtle)return owner;
+  try{
+    const key=await ownerCryptoKey(browser,cryptoImpl);
+    if(owner){
+      const iv=cryptoImpl.getRandomValues(new Uint8Array(12));
+      const data=await cryptoImpl.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(owner));
+      persistent.setItem(rememberedOwnerKey,JSON.stringify({iv:toHex(iv),data:toHex(data)}));
+      return owner;
+    }
+    const saved=JSON.parse(persistent.getItem(rememberedOwnerKey)||"null");
+    if(!saved)return null;
+    if(typeof saved.iv!=="string"||!/^[a-f0-9]{24}$/.test(saved.iv)||typeof saved.data!=="string"||!/^[a-f0-9]{160}$/.test(saved.data))throw Error("Invalid remembered session");
+    const plain=await cryptoImpl.subtle.decrypt({name:"AES-GCM",iv:hexBytes(saved.iv)},key,hexBytes(saved.data));
+    owner=new TextDecoder().decode(plain);
+    if(!ownerTokenValid(owner))throw Error("Invalid owner token");
+    try{tabStorage?.setItem("lyra-owner-"+browser,owner);}catch{}
+    return owner;
+  }catch{
+    try{persistent.removeItem(rememberedOwnerKey);}catch{}
+    return ownerTokenValid(owner)?owner:null;
+  }
 }
 export function client(browser, owner, send = fetch) {
   return async (operation, name = "", fields = {}) => {

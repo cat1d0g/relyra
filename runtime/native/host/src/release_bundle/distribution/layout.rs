@@ -5,7 +5,7 @@ use super::*;
 
 // The convenience wrapper selects the install's own state and temporary paths;
 // it does not bypass the sealed app launcher or the native owner admission.
-const LAUNCH: &[u8] = br#"#!/bin/sh
+const LAUNCH: &[u8] = br#"#!/bin/bash
 set -eu
 [ "$#" -le 1 ] || exit 64
 case "$0" in /*) entry=$0 ;; *) entry=$PWD/$0 ;; esac
@@ -32,13 +32,35 @@ export LYRA_RUST_STATE="$root/state"
 export TMPDIR="$root/temp"
 # Auto mode does nothing before explicit trust enrollment and opt-in. The
 # sealed launcher verifies the running updater executable before invoking it.
-"$root/app/Lyra.sh" --auto-update >&2
+# Recover a previous interrupted run before attempting an update.
+if [ ! -e "$root/state/.runtime-cleanup-required" ] && [ ! -L "$root/state/.runtime-cleanup-required" ]; then
+    "$root/app/Lyra.sh" --auto-update >&2
+fi
 # Revalidate the app and launcher after a potential atomic exchange.
 private "$root/app" || exit 65
 [ "$(/usr/bin/stat -f '%d' "$root/app")" = "$volume" ] || exit 65
 [ ! -L "$root/app/Lyra.sh" ] && [ -f "$root/app/Lyra.sh" ] &&
     [ "$(identity "$root/app/Lyra.sh")" = "$uid:700" ] || exit 65
-exec "$root/app/Lyra.sh" "$@"
+open_owner_url() {
+    local line pattern
+    pattern='^Lyra Runtime: (http://127[.]0[.]0[.]1:[0-9]{1,5})#owner=([a-f0-9]{64})$'
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ $pattern ]]; then
+            if [[ "${RELYRA_SHOW_OWNER_LINK:-0}" == 1 ]]; then
+                printf '%s\n' "$line"
+                continue
+            fi
+            local address="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}"
+            printf 'relyra: %s\n' "$address"
+            if ! printf 'open location "%s#owner=%s"\n' "$address" "$owner" | /usr/bin/osascript - >/dev/null 2>&1; then
+                printf '%s\n' 'Could not open browser automatically. Restart relyra.' >&2
+            fi
+        else
+            printf '%s\n' "$line"
+        fi
+    done
+}
+exec "$root/app/Lyra.sh" "$@" > >(open_owner_url)
 "#;
 
 const MARKER: &str = ".relyra-layout-v1";

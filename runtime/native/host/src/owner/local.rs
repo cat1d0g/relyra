@@ -34,17 +34,23 @@ fn capabilities() -> Value {
     } else {
         Path::new("/usr/bin/zenity")
     };
-    json!({
+    let mut value=json!({
         "onboarding": true, "vm_defaults": true, "paseo_host_selection": true, "offline_vm": true, "image_prepare": true, "project_catalog": true, "project_groups": true,
+        "privacy_mac_probe": true, "privacy_public_ip": Path::new("/usr/bin/curl").is_file(),
         "folder_picker": picker.is_file(), "project_preview": true, "project_first_folder_enable": true,
         "project_folder_open": cfg!(target_os="macos") && Path::new("/usr/bin/open").is_file(),
         "console_read": true, "console_input": true, "project_mounts": true, "skills": true, "stopped_worktrees": true,
-        "approved_proxy": true, "persistent_vm_preferences": true, "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "network": false, "agent_tools": false, "dispatch_queue": true,
+        "approved_proxy": true, "persistent_vm_preferences": true, "vm_display_name": true, "vm_disk_usage": true, "vm_disk_shrink": crate::disk_provision::shrink::available(), "vm_network_check": true, "vm_environment": true, "lyra_filter": true, "global_privacy": true, "global_privacy_auto_hide": true, "global_privacy_auto_actions": true, "global_privacy_auto_off": true, "global_privacy_tags": true, "global_privacy_vm_values": true, "global_privacy_vm_preview": true, "network": false, "agent_tools": false, "dispatch_queue": true,
         "local_ssh": Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_first_boot": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
+        "paseo_first_boot_auto": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_connection": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file(),
         "paseo_package_stage": cfg!(target_arch="aarch64") && Path::new("/usr/bin/ssh").is_file() && Path::new("/usr/bin/ssh-keygen").is_file()
-    })
+    });
+    value["global_privacy_local_ip"]=json!(true);
+    value["global_privacy_keep"]=json!(true);
+    value["global_privacy_local_discovery"]=json!(true);
+    value
 }
 struct ProxyRequest {
     ticket: String,
@@ -328,6 +334,7 @@ impl LocalOwner {
         qemu["native_rust"] = json!(true);
         qemu["capabilities"] = capabilities();
         qemu["vm_defaults"] = json!(preferences.defaults());
+        qemu["global_filter"] = json!(preferences.global_filter());
         qemu["available"] = json!(crate::binary(&self.runtime.target).is_ok() && crate::disk_provision::tool().is_ok());
         qemu["capabilities"]["build_plan"] = json!(self.build_plan_enabled);
         qemu["capabilities"]["host_command"] = json!(
@@ -622,26 +629,88 @@ impl LocalOwner {
             }else if op=="paseo-host-clear" {preferences.set_host_paseo(&self.runtime.root,None)?;}
             return Ok(super::paseo_host::status(&self.runtime.home,preferences.host_paseo()));
         }
+        if op == "global-filter-probe-mac" {
+            let name = data["name"].as_str().ok_or(Error::Invalid)?;
+            if data.as_object().is_none_or(|o| o.len() != 3) || data["confirm"] != true {
+                return Err(Error::Invalid);
+            }
+            self.check_vm(name)?;
+            self.runtime.verify_pinned_projects()?;
+            return self.runtime.pool.probe_privacy_mac(name);
+        }
+        if matches!(op, "global-filter-save" | "global-filter-discover" | "global-filter-preview" | "global-filter-results") {
+            let keys: &[&str] = match op {
+                "global-filter-save" | "global-filter-results" => &["operation","name","filter"],
+                "global-filter-preview" => &["operation","name","filter","text"],
+                _ => &["operation","name"],
+            };
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            if (matches!(op,"global-filter-save"|"global-filter-discover")&&!name.is_empty()) || !data.as_object().is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k))) {
+                return Err(Error::Invalid);
+            }
+            self.runtime.pool.verify_owner()?;
+            if op == "global-filter-discover" {
+                return Ok(super::lyra_filter::tagged_privacy_suggestions(&self.runtime.home));
+            }
+            self.runtime.verify_pinned_projects()?;
+            if op == "global-filter-save" {
+                return vm_preferences::Preferences::load(&self.runtime.root)?.set_global_filter(&self.runtime.root, &data["filter"]);
+            }
+            let filter:super::lyra_filter::PrivacyPolicy=serde_json::from_value(data["filter"].clone()).map_err(|_|Error::Invalid)?;
+            filter.validate()?;
+            let context = if name.is_empty() {
+                super::lyra_filter::PrivacyContext::default()
+            } else {
+                self.check_vm(name)?;
+                self.group_check_start(name)?;
+                let settings = vm_preferences::Preferences::load(&self.runtime.root)?;
+                self.runtime.pool.privacy_context(name, None, &settings, Some(&filter))?
+            };
+            let hostname=super::lyra_filter::local_hostname();
+            if op=="global-filter-results" {
+                let results=filter.rules.iter().map(|r|json!({
+                    "source":r.source,"result":filter.apply_in(&r.source,&self.runtime.home,&hostname,&context)
+                })).collect::<Vec<_>>();
+                let mut reply = json!({"results":results});
+                let local_sources=filter.rules.iter().filter(|r|super::lyra_filter::nonpublic_ip(&r.source)).map(|r|&r.source).collect::<Vec<_>>();
+                if !local_sources.is_empty(){reply["local_ip_sources"]=json!(local_sources);}
+                if let Some(status) = context.mac_status { reply["mac_status"] = json!(status); }
+                return Ok(reply);
+            }
+            let input=data["text"].as_str().ok_or(Error::Invalid)?;
+            if input.len()>4096 { return Err(Error::Project("Предпросмотр ограничен 4096 байтами")); }
+            let before=if input.is_empty(){filter.preview_sample(&self.runtime.home,&hostname)}else{input.to_owned()};
+            let after=filter.apply_in(&before,&self.runtime.home,&hostname,&context);
+            let mut reply=json!({"before":before,"after":after});
+            if input.is_empty() && !name.is_empty() {
+                reply["mount_checks"]=json!(filter.mount_checks(&self.runtime.home,&hostname,&context));
+            }
+            return Ok(reply);
+        }
         if op == "vm-defaults-save" {
             if data["name"] != "" || data.as_object().is_none_or(|o| o.len() != 3 || !o.contains_key("defaults")) { return Err(Error::Invalid); }
             self.runtime.pool.verify_owner()?;
             self.runtime.verify_pinned_projects()?;
             return vm_preferences::Preferences::load(&self.runtime.root)?.set_defaults(&self.runtime.root, &data["defaults"]);
         }
-        if matches!(op,"qemu-resource-save"|"qemu-network-save"|"qemu-filter-save"|"qemu-environment-save"){let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();return self.save_preferences(&name,data,&permit);}
+        if matches!(op,"qemu-name-save"|"qemu-resource-save"|"qemu-network-save"|"qemu-filter-save"|"qemu-environment-save"){let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();return self.save_preferences(&name,data,&permit);}
         if op.starts_with("project-group")||op.starts_with("project-folder-")||op.starts_with("project-common-")||op.starts_with("project-working-")||op.starts_with("project-git-"){return self.group_operation(data,permit);}
         if matches!(op,"add"|"remove"|"share-project"|"qemu-configure-shares") && self.group_active()?{return Err(Error::Project("Управление общим доступом перенесено в Проекты"));}
         if matches!(op,"qemu-create"|"qemu-create-configured") {
             crate::binary(&self.runtime.target)?;
             crate::disk_provision::tool()?;
         }
-        let paseo_first_boot=if matches!(op,"qemu-create"|"qemu-create-configured") {
+        // The UI can request automatic preparation without making VM creation
+        // depend on cache availability or the isolated staging preconditions.
+        // Explicit true retains the strict legacy contract.
+        let (paseo_requested,paseo_auto)=if matches!(op,"qemu-create"|"qemu-create-configured") {
             match data.as_object_mut().ok_or(Error::Invalid)?.remove("paseo_first_boot"){
-                None|Some(Value::Bool(false))=>false,
-                Some(Value::Bool(true)) if capabilities()["paseo_first_boot"]==true=>true,
+                None|Some(Value::Bool(false))=>(false,false),
+                Some(Value::Bool(true)) if capabilities()["paseo_first_boot"]==true=>(true,false),
+                Some(Value::String(mode)) if mode=="auto" && capabilities()["paseo_first_boot_auto"]==true=>(true,true),
                 _=>return Err(Error::Invalid),
             }
-        }else{false};
+        }else{(false,false)};
         if op=="qemu-create-configured"{
             let env:vm_preferences::Environment=serde_json::from_value(data.as_object_mut().ok_or(Error::Invalid)?.remove("environment").ok_or(Error::Invalid)?).map_err(|_|Error::Invalid)?;
             env.validate()?;
@@ -649,7 +718,7 @@ impl LocalOwner {
             let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();
             data["operation"]=json!("qemu-create");
             self.group_create_vm(&mut data)?;
-            if paseo_first_boot{self.check_initial_paseo(&data)?;}
+            let paseo_first_boot=if paseo_requested { if paseo_auto { self.check_initial_paseo(&data).is_ok() } else { self.check_initial_paseo(&data)?; true } } else { false };
             match clean_catalog::execute(&mut self.runtime,data,permit)?{
                 Reply::Vms=>{},
                 _=>return Err(Error::Invalid),
@@ -660,8 +729,8 @@ impl LocalOwner {
         }
         if op=="qemu-create"{
             self.group_create_vm(&mut data)?;
+            let paseo_first_boot=if paseo_requested { if paseo_auto { self.check_initial_paseo(&data).is_ok() } else { self.check_initial_paseo(&data)?; true } } else { false };
             if paseo_first_boot {
-                self.check_initial_paseo(&data)?;
                 let name=data["name"].as_str().ok_or(Error::Invalid)?.to_owned();
                 match clean_catalog::execute(&mut self.runtime,data,permit)?{Reply::Vms=>{},_=>return Err(Error::Invalid)}
                 self.stage_initial_paseo(&name).map_err(|_|Error::State("VM created, but Paseo first-boot intent was not saved"))?;
@@ -792,6 +861,30 @@ impl LocalOwner {
             self.check_vm(name)?;
             if !self.paseo_manual_allowed(name)?{return Err(Error::Project("Paseo first-boot intent is already bound to this VM"));}
             return self.runtime.pool.clean_stage_paseo(name,terminal);
+        }
+        if matches!(op,"qemu-disk-shrink-assess"|"qemu-disk-shrink") {
+            if capabilities()["vm_disk_shrink"]!=true {return Err(UNSUPPORTED);}
+            let apply=op=="qemu-disk-shrink";
+            if !(if apply{shape(&["operation","name","disk_gib","confirm"])}else{shape(&["operation","name"])}){return Err(Error::Invalid);}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;self.runtime.verify_pinned_projects()?;
+            if apply {
+                if data["confirm"]!=true{return Err(Error::Invalid);}
+                let gib=data["disk_gib"].as_u64().and_then(|n|u32::try_from(n).ok()).ok_or(Error::Invalid)?;
+                return self.runtime.pool.stopped_pool(name)?.shrink_disk(name,gib);
+            }
+            return self.runtime.pool.stopped_pool(name)?.shrink_assessment(name);
+        }
+        if op=="qemu-disk-usage"{
+            if !shape(&["operation","name"]){return Err(Error::Invalid)}
+            let name=data["name"].as_str().ok_or(Error::Invalid)?;
+            self.check_vm(name)?;
+            self.runtime.pool.verify_owner()?;
+            let trusted=self.runtime.pool.pool().record(name)?.geometry.as_ref().ok_or(Error::Invalid)?;
+            let observed=self.runtime.root.disk_geometry(name)?;
+            if !trusted.same(&observed){return Err(INCOMPATIBLE);}
+            self.runtime.pool.verify_owner()?;
+            return Ok(json!({"disk_gib":observed.gib,"disk_allocated_bytes":observed.allocated}));
         }
         if op=="qemu-network-check"{
             if !shape(&["operation","name"]){return Err(Error::Invalid)}
@@ -1134,6 +1227,18 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
         });
     }
     out
+}
+
+#[test]
+fn privacy_mac_probe_is_paused_and_isolated() {
+    let target = HostTarget::from_platform("Darwin", "aarch64").unwrap();
+    let args = target.nic_probe_args("/usr/bin/qemu-system-aarch64").unwrap();
+    assert!(args.iter().any(|a| a == "-S"));
+    assert!(args.windows(2).any(|a| a == ["-nic", "none"]));
+    assert!(args.windows(2).any(|a| a == ["-netdev", "hubport,id=isolated,hubid=0"]));
+    assert!(args.windows(2).any(|a| a == ["-device", "virtio-net-pci,netdev=isolated"]));
+    assert!(!args.iter().any(|a| matches!(a.as_str(), "-drive"|"-blockdev"|"-bios"|"-chardev")
+        || a.contains("hostfwd") || a.contains("guestfwd") || a.contains("virtserialport")));
 }
 
 #[test]

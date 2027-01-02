@@ -489,13 +489,6 @@ export function projectsFeatures(session) {
        (session.catalog.qemu.errors?.length ?? 0) > 0);
     const header = (
       <Stack data-motion-key="projects-header" key="projects-header">
-        <div className="project-row project-heading section-heading">
-          <h3>
-            Мои проекты <small>{groups.length}</small>
-          </h3>
-          <span className="project-spacer" />
-          {present(plus)}
-        </div>
         <MotionList resize items={[createBox]} className="project-header-motion"/>
         {present(live ? [<p>Чтобы изменить доступ к папкам проекта, остановите все VM.</p>] : [])}
         {present(
@@ -783,10 +776,11 @@ export function projectsFeatures(session) {
     return [
       commonCard,
       header,
+      plus,
       ...(cards.length ? cards : [<Card className="empty project-empty" data-motion-key="empty-projects" key="empty-projects">
         <Glyph name="projects"/>
         <h3>Пока нет проектов</h3>
-        <p>Нажмите «+» рядом с заголовком «Мои проекты», чтобы добавить первый проект.</p>
+        <p>Нажмите «+» вверху, чтобы добавить первый проект.</p>
       </Card>]),
       ...(requested
         ? [

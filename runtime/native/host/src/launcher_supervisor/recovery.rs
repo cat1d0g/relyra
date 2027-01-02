@@ -1,16 +1,19 @@
 //! A cleanup fence belongs to one boot session. Holding a lock alone cannot
 //! prove that detached host children have gone away after a supervisor crash.
-//! Only a changed OS boot identity proves that old processes cannot survive.
+//! A changed OS boot identity proves that old processes cannot survive.
+//! Same-boot recovery requires an interactive owner decision and checks for
+//! live users of the private state; it is not automatic.
 use super::{matches_at, openat, private_dir, same, uncertain, SupervisorLock, MARKER};
 use crate::error::{Error, Result};
 use std::{
     fs::{self, File, Metadata},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{FileExt, MetadataExt},
     },
     path::Path,
+    process::{Command, Stdio},
 };
 
 const PREFIX: &str = "lyra-runtime-fence-v1";
@@ -222,36 +225,131 @@ fn cleanup_snapshots(guard: &SupervisorLock) -> io::Result<()> {
     Ok(())
 }
 
-const REBOOT: Error = Error::State("Runtime recovery requires a host restart; the previous execution may still have live processes");
+const REBOOT: Error =
+    Error::State("Runtime recovery needs confirmation in a terminal (or a host restart)");
+const BUSY: Error = Error::State(
+    "Cannot confirm that previous Runtime processes and disks are closed; recovery cancelled",
+);
 const INVALID: Error =
     Error::State("Runtime recovery cannot be verified; the cleanup fence was retained");
-pub(super) fn recover(guard: &mut SupervisorLock, current: Option<&Boot>) -> Result<()> {
+
+fn only_our_open_files(output: &std::process::Output, pid: u32) -> bool {
+    // lsof +D can exit 1 when some files in the tree are not open.
+    // A positive PID match and no diagnostics are still required.
+    if !matches!(output.status.code(), Some(0 | 1)) || !output.stderr.is_empty() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(&output.stdout) else {
+        return false;
+    };
+    let mut found = false;
+    for line in text.lines() {
+        if line.parse::<u32>().ok() != Some(pid) {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
+fn state_is_idle(guard: &SupervisorLock) -> bool {
+    // The supervisor and owner locks are held. Also check for detached
+    // processes with an open VM disk, snapshot, socket or cwd in this state.
+    // Require a positive lsof result for our own held descriptors; a failed,
+    // incomplete or unavailable scan is not evidence that the disk is free.
+    let utility = if cfg!(target_os = "macos") {
+        "/usr/sbin/lsof"
+    } else {
+        "/usr/bin/lsof"
+    };
+    Command::new(utility)
+        .args(["-nP", "-a", "-u"])
+        .arg(unsafe { libc::getuid() }.to_string())
+        .args(["-t", "+D"])
+        .arg(&guard.path)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| only_our_open_files(&output, std::process::id()))
+}
+
+fn interactive_confirmation(guard: &SupervisorLock) -> Result<bool> {
+    let stdin = io::stdin();
+    let mut stderr = io::stderr();
+    if !stdin.is_terminal() || !stderr.is_terminal() {
+        return Err(REBOOT);
+    }
+    if !state_is_idle(guard) {
+        return Err(BUSY);
+    }
+    write!(
+        stderr,
+        "Runtime was stopped unexpectedly. Confirm all previous Runtime/VM processes are stopped. Recover and continue? [y/N]: "
+    )?;
+    stderr.flush()?;
+    let mut answer = String::new();
+    if stdin.read_line(&mut answer)? == 0 || !answer.trim().eq_ignore_ascii_case("y") {
+        return Ok(false);
+    }
+    // A user could have started another disk consumer while the prompt was
+    // open. Check again immediately before cleanup, under both locks.
+    guard.revalidate()?;
+    if !state_is_idle(guard) {
+        return Err(BUSY);
+    }
+    Ok(true)
+}
+
+pub(super) fn recover_interactive(
+    guard: &mut SupervisorLock,
+    current: Option<&Boot>,
+) -> Result<()> {
+    recover_with(guard, current, interactive_confirmation)
+}
+
+#[cfg(test)]
+fn recover(guard: &mut SupervisorLock, current: Option<&Boot>) -> Result<()> {
+    recover_with(guard, current, |_| Ok(false))
+}
+
+fn recover_with(
+    guard: &mut SupervisorLock,
+    current: Option<&Boot>,
+    confirm: impl FnOnce(&SupervisorLock) -> Result<bool>,
+) -> Result<()> {
     let current = current.ok_or(INVALID)?;
     let owner = owner_lock(guard).map_err(|_| INVALID)?;
     let marker =
         openat(&guard.dir, MARKER, libc::O_RDWR | libc::O_NONBLOCK).map_err(|_| INVALID)?;
-    match read(guard, &marker).map_err(|_| INVALID)? {
+    let previous = match read(guard, &marker).map_err(|_| INVALID)? {
         None => {
-            // Old empty v3 fence has no boot evidence. Register today's boot
-            // but DO NOT clear it: only a later boot can prove safe recovery.
+            // Preserve a durable boot record for legacy markers too.
             write(guard, &marker, current).map_err(|_| INVALID)?;
-            Err(REBOOT)
+            current.clone()
         }
-        Some(previous) if previous == *current => Err(REBOOT),
-        Some(previous) => {
-            // Never replay PIDs, kill guessed processes or touch guest disks.
-            // A new boot is sufficient to retire stale private runtime copies.
-            cleanup_snapshots(guard).map_err(|_| INVALID)?;
-            if !matches_at(&guard.dir, c".owner-state.lock", &owner).map_err(|_| INVALID)?
-                || read(guard, &marker).map_err(|_| INVALID)?.as_ref() != Some(&previous)
-            {
-                return Err(INVALID);
-            }
-            guard.marker = Some(marker);
-            guard.clear().map_err(|_| INVALID)?;
-            Ok(())
-        }
+        Some(previous) => previous,
+    };
+    if previous == *current && !confirm(guard)? {
+        return Err(REBOOT);
     }
+    // Never replay PIDs, kill guessed processes or touch guest disks.
+    // After a new boot or interactive confirmation and idle checks, retire
+    // only the validated private runtime snapshots.
+    if !matches_at(&guard.dir, c".owner-state.lock", &owner).map_err(|_| INVALID)?
+        || read(guard, &marker).map_err(|_| INVALID)?.as_ref() != Some(&previous)
+    {
+        return Err(INVALID);
+    }
+    cleanup_snapshots(guard).map_err(|_| INVALID)?;
+    if !matches_at(&guard.dir, c".owner-state.lock", &owner).map_err(|_| INVALID)?
+        || read(guard, &marker).map_err(|_| INVALID)?.as_ref() != Some(&previous)
+    {
+        return Err(INVALID);
+    }
+    guard.marker = Some(marker);
+    guard.clear().map_err(|_| INVALID)?;
+    Ok(())
 }
 
 #[cfg(test)]

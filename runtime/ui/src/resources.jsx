@@ -1,7 +1,9 @@
+import {useId,useState} from "react";
 import {
+  Glyph,
+  MotionList,
   Field,
   Action,
-  Fold,
   present,
   action,
   control,
@@ -9,7 +11,73 @@ import {
   input,
   options,
   number,
+  segmentedField,
+  useRuntime,
 } from "./components.jsx";
+
+// Flags refer to the selected locale, not the physical location or proxy IP.
+const flag = (r) => {
+  const country = /_([A-Z]{2})(?:[.@]|$)/.exec(r?.locale || "")?.[1];
+  return country ? String.fromCodePoint(...[...country].map(c => 0x1f1e6 + c.charCodeAt(0) - 65)) : "🌐";
+};
+const languageName = (r) => {
+  if(!r)return "Не задан";
+  if(r.locale==="C")return "Английский";
+  const name = new Intl.DisplayNames(["ru"], {type:"language",languageDisplay:"standard"}).of(r.locale.split("_")[0]);
+  return name[0].toLocaleUpperCase("ru") + name.slice(1);
+};
+function IsolationEditor({vm,kind,onCancel}) {
+  const session=useRuntime();
+  const [settings]=useState(()=>kind==="network"?session.networkSettings(vm,onCancel):session.environmentSettings(vm,onCancel));
+  return present(settings);
+}
+function EnvironmentMetric({icon,regionFlag,label,value,title,network=false}) {
+  return <div className={"machine-resource machine-environment-item"+(network?" machine-network-item":"")} title={value+". "+title}>
+    <span className="machine-resource-icon" aria-hidden="true">{regionFlag?<span className="machine-region-flag">{regionFlag}</span>:<Glyph name={icon}/>}</span>
+    <span className="machine-resource-text"><small>{label}</small><strong>{value}</strong></span>
+  </div>;
+}
+export function IsolationDashboard({vm}) {
+  const session=useRuntime(),[opened,setOpened]=useState(null),networkId=useId(),environmentId=useId();
+  const [networkCheck]=useState(()=>session.networkCheck(vm));
+  const pref=vm.preferences||{}, running=vm.state==="Running", editable=running||vm.state==="Stopped";
+  const environment=pref.environment_pending||pref.environment, regions=session.catalog.qemu.regions||{};
+  const region=regions[environment?.region], language=regions[environment?.language], zone=regions[environment?.timezone];
+  const pending=!!pref.environment_pending;
+  const proxy=pref.proxy, active=vm.approved_proxy;
+  // This is the configured proxy endpoint, never an inferred external IP.
+  const networkLabel=proxy?("IP прокси · "+(proxy.protocol||"").toUpperCase()):"Сеть";
+  const networkValue=proxy?.proxy_host||(running&&active?"Прокси":"Без интернета");
+  const networkTitle=proxy?("Сохранённый адрес прокси"+(proxy.proxy_port?":"+proxy.proxy_port:"")+". "+(running?(active?.status==="listening"?"Прокси активен; адрес задаёт конфигурация.":"Сохранённый прокси; подключение не подтверждено."):"VM остановлена.")):"Прямой интернет отключён.";
+  const envTitle=pending?"Сохранено, ожидает применения в Ubuntu.":environment?"Последние подтверждённые настройки Ubuntu.":"Настройки ещё не подтверждены.";
+  const toggle=kind=>{if(editable&&!session.busy)setOpened(current=>current===kind?null:kind);};
+  const cancel=()=>{if(!session.busy)setOpened(null);};
+  const gear=(kind,label,id,enabled)=><Action className={"project-icon-button resource-gear environment-gear"+(opened===kind?" active":"")} direct run={()=>{if(enabled)toggle(kind);}} title={enabled?label:"Настройки недоступны"} aria-label={label} aria-disabled={!enabled} aria-expanded={opened===kind} aria-controls={id}><Glyph name="adjust"/></Action>;
+  const envAvailable=editable&&session.catalog.qemu.capabilities?.vm_environment===true;
+  return <section className="machine-resource-dashboard machine-isolation-dashboard">
+    <div className="machine-isolation-grid">
+      <div className="machine-isolation-group network-dashboard-group">
+        <EnvironmentMetric icon="network" label={networkLabel} value={networkValue} title={networkTitle} network/>
+        {gear("network","Настройки прокси",networkId,editable)}
+      </div>
+      <div className="machine-isolation-group environment-dashboard-group">
+        <div className="machine-environment-summary">
+          <EnvironmentMetric regionFlag={flag(region)} label="Регион" value={region?(region.locale==="C"?"Стандартный":region.country):"Не задан"} title={envTitle}/>
+          <EnvironmentMetric icon="language" label="Язык системы" value={languageName(language)} title={envTitle}/>
+          <EnvironmentMetric icon="clock" label="Часовой пояс" value={zone?.zone==="Etc/UTC"?"UTC":zone?.city||"Не задан"} title={(zone?.zone?zone.zone+". ":"")+envTitle}/>
+        </div>
+        {gear("environment","Настройки окружения",environmentId,envAvailable)}
+      </div>
+    </div>
+    {pending&&<small className="environment-pending-status">{pref.environment_error?"Не удалось применить настройки окружения":"Настройки применятся при следующем запуске VM"}</small>}
+    {networkCheck}
+    {/* Keep independent drafts; neither editor's visual ghost may retain credentials. */}
+    <MotionList resize items={[
+      <div key="network-settings" id={networkId} className="machine-resource-editor machine-network-editor" hidden={opened!=="network"}>{opened==="network"&&<IsolationEditor vm={vm} kind="network" onCancel={cancel}/>}</div>,
+      <div key="environment-settings" id={environmentId} className="machine-resource-editor machine-environment-editor" hidden={opened!=="environment"}>{opened==="environment"&&<IsolationEditor vm={vm} kind="environment" onCancel={cancel}/>}</div>,
+    ]}/>
+  </section>;
+}
 export function resourcesFeatures(session) {
   const { notice, api, apply, ask } = session;
   function environmentFields(desired) {
@@ -34,15 +102,15 @@ export function resourcesFeatures(session) {
     };
     const region = selectPreset(
       "locale",
-      (r) => (r.locale === "C" ? "Стандартный (C.UTF-8)" : r.country + " · " + r.locale),
+      (r) => flag(r) + "  " + (r.locale === "C" ? "Стандартный (C.UTF-8)" : r.country),
       desired.region,
     );
     const language = selectPreset(
       "locale",
-      (r) => (r.locale === "C" ? "Английский (C.UTF-8)" : r.country + " · " + r.locale),
+      (r) => flag(r) + "  " + (r.locale === "C" ? "Английский (C.UTF-8)" : languageName(r) + " · " + r.country),
       desired.language,
     );
-    const timezone = selectPreset("zone", (r) => r.zone + " · " + r.city, desired.timezone);
+    const timezone = selectPreset("zone", (r) => flag(r) + "  " + (r.zone === "Etc/UTC" ? "UTC" : r.city + " · " + r.zone), desired.timezone);
     return {
       view: (
         <div className="vm-network-grid">
@@ -58,7 +126,7 @@ export function resourcesFeatures(session) {
       }),
     };
   }
-  function environmentSettings(vm) {
+  function environmentSettings(vm,onCancel) {
     if (session.catalog.qemu.capabilities?.vm_environment !== true) return null;
     const pref = vm.preferences || {},
       desired = pref.environment_pending ||
@@ -73,6 +141,7 @@ export function resourcesFeatures(session) {
         <div className="vm-isolation-section">
           <h3>Регион, язык и время</h3>
           <p>Список локалей недоступен.</p>
+          <div className="resource-editor-actions"><Action direct run={onCancel}>Отмена</Action></div>
         </div>
       );
     const editable = vm.state === "Stopped" || vm.state === "Running";
@@ -80,25 +149,8 @@ export function resourcesFeatures(session) {
       <div className="vm-isolation-section">
         <h3>Регион, язык и время</h3>
         {fields.view}
-        {present(
-          pref.environment_pending
-            ? [
-                <p>
-                  {pref.environment_error
-                    ? "Не применено: " + pref.environment_error
-                    : pref.environment_armed
-                      ? "Настраивается Ubuntu. Дождитесь готовности локального SSH и установки пакетов."
-                      : "Настройки сохранены. Применятся после следующего запуска или перезапуска VM."}
-                </p>,
-              ]
-            : pref.environment
-              ? [<p>Настройки подтверждены внутри Ubuntu.</p>]
-              : [<p>Фактические настройки Ubuntu ещё не менялись через эту панель.</p>],
-        )}
-        <p>
-          Часовой пояс меняется без изменения системного времени. Недостающие языковые пакеты Runtime
-          загружает на Mac и передаёт в VM по локальному SSH.
-        </p>
+        {pref.environment_error&&<p className="environment-pending-status">Не применено: {pref.environment_error}</p>}
+        <div className="resource-editor-actions">
         <Action
           run={() =>
             apply(
@@ -115,6 +167,8 @@ export function resourcesFeatures(session) {
         >
           Сохранить окружение
         </Action>
+        <Action direct run={onCancel} disabled={session.busy}>Отмена</Action>
+        </div>
       </div>
     );
   }
@@ -150,98 +204,70 @@ export function resourcesFeatures(session) {
       </div>
     );
   }
-  function isolationCard(vm) {
-    const saved = vm.preferences?.proxy,
-      active = vm.approved_proxy;
-    const mode = options(
-        [
-          ["offline", "Без интернета"],
-          ["proxy", "Прокси"],
-        ],
-        saved ? "proxy" : "offline",
-      ),
-      protocol = options(
-        [
-          ["http", "HTTP"],
-          ["socks5", "SOCKS5"],
-        ],
-        saved?.protocol || "socks5",
-      ),
-      host = input("IP-адрес прокси", saved?.proxy_host || "127.0.0.1"),
-      port = number(1, 65535, saved?.proxy_port || 1080),
-      username = input(saved?.authenticated ? "Логин сохранён (введите заново)" : "Необязательно"),
-      password = control("input", {
-        type: "password",
-        autoComplete: "new-password",
-        placeholder: saved?.authenticated ? "Пароль сохранён (введите заново)" : "Необязательно",
-        value: "",
-      });
-    const proxyFields = slot(
-      "div",
-      {
-        className: "vm-network-grid",
-      },
-      <Field label="Тип" model={protocol} />,
-      <Field label="IP" model={host} />,
-      <Field label="Порт" model={port} />,
-      <Field label="Логин" model={username} />,
-      <Field label="Пароль" model={password} />,
-    );
-    proxyFields.hidden = mode.value !== "proxy";
-    mode.on("change", () => {
-      proxyFields.hidden = mode.value !== "proxy";
-    });
+  function proxyFieldsFor(saved=null,{segmented=false,onModeChange=()=>{}}={}) {
+    const modes=[["offline","Без интернета"],["proxy","Прокси"]];
+    const change=()=>{ proxyFields.hidden=mode.value!=="proxy";onModeChange(); };
+    const mode=segmented?segmentedField("Режим сети",modes,saved?"proxy":"offline",change):options(modes,saved?"proxy":"offline"),
+      protocol=options([["http","HTTP"],["socks5","SOCKS5"]],saved?.protocol||"socks5"),
+      host=control("input",{type:"text",placeholder:"IP-адрес прокси",value:saved?.proxy_host||"127.0.0.1",onPaste:pasteProxy}),
+      port=number(1,65535,saved?.proxy_port||1080),
+      username=control("input",{type:"text",className:"proxy-username",autoComplete:"off",spellCheck:false,autoCapitalize:"none",placeholder:saved?.authenticated?"Логин сохранён (введите заново)":"Необязательно",value:""}),
+      // Proxy credentials are not a website login. Use a visually masked
+      // text control where masking is supported, otherwise native password.
+      password=control("input",{type:globalThis.CSS?.supports?.("-webkit-text-security","disc")?"text":"password",className:"proxy-secret",autoComplete:"off",spellCheck:false,autoCapitalize:"none",placeholder:saved?.authenticated?"Пароль сохранён (введите заново)":"Необязательно",value:""});
+    const proxyFields=slot("div",{className:"vm-network-grid"},
+      <Field label="Тип" model={protocol}/>,<Field label="IP" model={host}/>,<Field label="Порт" model={port}/>,
+      <Field label="Логин" model={username}/>,<Field label="Пароль" model={password}/>);
+    proxyFields.hidden=mode.value!=="proxy";
+    if(!segmented)mode.on("change",change);
+    function validatedRoute(address,p,user,secret){
+      if(!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(address)||address.split(".").some(x=>Number(x)>255||String(Number(x))!==x)||!Number.isInteger(p)||p<1||p>65535)throw Error("Укажите корректные IPv4-адрес и порт прокси.");
+      const [a,b]=address.split(".").map(Number),loopback=a===127;
+      if((loopback&&p<1024)||(!loopback&&(a===0||a===10||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&b===168||a===100&&b>=64&&b<=127||a>=224)))throw Error("Этот адрес или порт прокси не разрешён Runtime.");
+      const route={protocol:protocol.value,proxy_host:address,proxy_port:p,policy:"upstream"};
+      if(user||secret){
+        if(!user||!secret)throw Error("Укажите логин и пароль вместе.");
+        if(protocol.value==="http"&&user.includes(":")||[user,secret].some(s=>new TextEncoder().encode(s).length>255||/[\x00-\x1f\x7f]/.test(s)))throw Error("Некорректные реквизиты прокси.");
+        route.credentials={username:user,password:secret};
+      }
+      return route;
+    }
+    function pasteProxy(event){
+      const text=event.clipboardData?.getData("text/plain") || "";
+      if(!text.includes(":"))return; // ordinary IPv4 paste remains native
+      event.preventDefault(); // never render pasted credentials in the IP field
+      const match=/^([^:\r\n]+):([0-9]{1,5}):([^:\r\n]+):([^\r\n]+)$/.exec(text.replace(/\r?\n$/, ""));
+      if(!match){notice("Вставьте прокси в формате IP:порт:логин:пароль.",true);return;}
+      const [,address,rawPort,user,secret]=match;
+      try{validatedRoute(address,Number(rawPort),user,secret);}catch(error){notice(error.message,true);return;}
+      host.value=address;port.value=Number(rawPort);username.value=user;password.value=secret;
+    }
+    function get(){
+      if(mode.value!=="proxy")return null;
+      return validatedRoute(host.value.trim(),port.valueAsNumber,username.value,password.value);
+    }
+    function clear(){username.value="";password.value="";}
+    return {mode,get,clear,view:<>{segmented?present(mode):<Field label="Режим" model={mode}/>} {present(proxyFields)}</>};
+  }
+  function networkSettings(vm,onCancel) {
+    const saved=vm.preferences?.proxy;
+    const fields=proxyFieldsFor(saved);
     const canEdit = vm.state === "Stopped" || vm.state === "Running";
-    const status = active ? (
-      <p>
-        {"Сейчас: прокси " +
-          (active.status === "listening"
-            ? "подключён"
-            : active.status === "waiting"
-              ? "запускается"
-              : "недоступен") +
-          " · " +
-          active.guest}
-      </p>
-    ) : (
-      <p>{vm.state === "Running" ? "Сейчас: без интернета" : "VM остановлена."}</p>
-    );
     const save = action(
       "Сохранить сеть",
       async () => {
-        let route = null;
-        if (mode.value === "proxy") {
-          route = {
-            protocol: protocol.value,
-            proxy_host: host.value.trim(),
-            proxy_port: port.valueAsNumber,
-            policy: "upstream",
-          };
-          if (username.value || password.value) {
-            if (!username.value || !password.value) throw Error("Укажите логин и пароль вместе.");
-            route.credentials = {
-              username: username.value,
-              password: password.value,
-            };
-          }
-          if (
-            saved?.authenticated &&
-            !route.credentials &&
-            !(await ask("Сохранить без ранее сохранённых логина и пароля?"))
-          )
-            return;
-        }
+        const route=fields.get();
+        if(route&&saved?.authenticated&&!route.credentials&&!(await ask("Сохранить без ранее сохранённых логина и пароля?")))return;
         const accepted = await ask(
           route
-            ? "Сохранить этот прокси для всех последующих запусков VM? Прокси должен быть доверенным и самостоятельно ограничивать доступ к своим локальным сетям."
+            ? "Сохранить этот прокси для всех последующих запусков VM? Прямой интернет останется отключён. Используйте доверенный прокси, ограничивающий доступ к своей локальной сети."+(route.credentials?" HTTP и SOCKS5 не шифруют реквизиты до прокси; на компьютере они хранятся без шифрования.":"")
             : "Отключить прокси для этой VM?",
         );
         if (!accepted) return;
+        fields.clear();
         await apply("qemu-network-save", vm.name, {
           route,
         });
-        username.value = "";
-        password.value = "";
         notice(
           vm.state === "Running" && route
             ? "Сеть сохранена. Новый прокси подключится после перезапуска."
@@ -251,37 +277,15 @@ export function resourcesFeatures(session) {
       !canEdit,
       true,
     );
-    return (
-      <Fold title="Изоляция и окружение">
-        <div className="vm-isolation-section">
-          <h3>Сеть</h3>
-          <Field label="Режим" model={mode} />
-          {present(proxyFields)}
-          {present(status)}
-          {present(
-            saved?.authenticated
-              ? [
-                  <p>
-                    Реквизиты сохранены в приватном файле на Mac (не зашифрованы) и не передаются VM. При
-                    изменении прокси введите их заново.
-                  </p>,
-                ]
-              : [],
-          )}
-          <p>
-            Прямой выход в сеть отключён. Если прокси недоступен, прямого подключения не будет. Приложения
-            используют локальный адрес прокси внутри VM.
-          </p>
-          <p>
-            HTTP и SOCKS5 сами по себе не шифруют реквизиты до прокси. Используйте доверенный защищённый
-            канал.
-          </p>
-          {present(save)}
-        </div>
-        {environmentSettings(vm)}
-        {session.lyraFilterSettings(vm)}
-      </Fold>
-    );
+    return <div className="vm-isolation-section">
+      <h3>Сеть</h3>
+      {fields.view}
+      {saved?.authenticated&&<small>Для изменения прокси введите логин и пароль заново.</small>}
+      <div className="resource-editor-actions">
+        {present(save)}
+        <Action direct run={onCancel} disabled={session.busy}>Отмена</Action>
+      </div>
+    </div>;
   }
-  return { environmentFields, networkCheck, isolationCard };
+  return { environmentFields, environmentSettings, networkCheck, networkSettings, proxyFieldsFor };
 }

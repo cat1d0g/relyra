@@ -755,6 +755,7 @@ impl VmStore {
             return Err(Error::Invalid);
         }
         let dir = self.state.owner_vm_dir(name)?;
+        if disk_provision::shrink::has_pending(&dir)? { return Err(Error::State("Незавершённое уменьшение диска; требуется безопасное восстановление")); }
         let identity = dir.metadata()?;
         let directory = (identity.dev(), identity.ino());
         let read = |leaf: &str| self.state.read(&format!("vms/{name}/{leaf}"));

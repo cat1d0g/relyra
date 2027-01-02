@@ -49,18 +49,23 @@ pub(crate) fn launch(args: Vec<OsString>) -> Result<()> {
     let mut guard = SupervisorLock::lock(&root)?;
     let package = plain_package(&bundle, pin)?;
     #[cfg(target_os = "macos")]
-    if let Some(layout) = crate::release_bundle::distribution::layout::LayoutScope::detect(&root, &bundle)? {
+    if let Some(layout) =
+        crate::release_bundle::distribution::layout::LayoutScope::detect(&root, &bundle)?
+    {
         crate::release_bundle::update::verify_launch(&layout, pin)?;
     }
     match super::metadata_at(&guard.dir, super::MARKER) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) => {
             // Revalidate the exact state roster while holding admission.
-            // Legacy or previous-boot fences never grant a new owner access
-            // until recovery proves the old session cannot still execute.
+            // Same-boot recovery requires explicit terminal confirmation and
+            // a check for processes holding private runtime state.
             let scope = LocalScope::load(&root)?;
             scope.check_roster(false)?;
-            super::recovery::recover(&mut guard, super::recovery::Boot::current().as_ref())?;
+            super::recovery::recover_interactive(
+                &mut guard,
+                super::recovery::Boot::current().as_ref(),
+            )?;
         }
         Err(e) => return Err(e.into()),
     }
@@ -104,6 +109,35 @@ pub(crate) fn launch(args: Vec<OsString>) -> Result<()> {
     guard.clear()?;
     result
 }
+/// Recover an existing verified installation without launching a new owner.
+pub(crate) fn recover_local(args: Vec<OsString>) -> Result<()> {
+    let [bundle, pin, root] = args.as_slice() else {
+        return Err(Error::Invalid);
+    };
+    let bundle = PathBuf::from(bundle);
+    let pin = pin.to_str().ok_or(Error::Invalid)?;
+    let root = PathBuf::from(root);
+    let (home, protected) = owner_paths()?;
+    local_scope::check_path(&root, &home, &protected, &bundle)?;
+    if crate::state::overlap(&protected, &bundle)? || local_scope::preflight(&root)? {
+        return Err(Error::Invalid);
+    }
+    let mut guard = SupervisorLock::lock_impl(&root, false)?;
+    let package = VerifiedBundle::verify_local(&bundle, pin, Target::current()?)?;
+    if package.has_gateway() || package.has_shell() || package.has_status_filter() {
+        return Err(Error::Invalid);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(layout) =
+        crate::release_bundle::distribution::layout::LayoutScope::detect(&root, &bundle)?
+    {
+        crate::release_bundle::update::verify_launch(&layout, pin)?;
+    }
+    let scope = LocalScope::load(&root)?;
+    scope.check_roster(false)?;
+    super::recovery::recover_interactive(&mut guard, super::recovery::Boot::current().as_ref())
+}
+
 /// Supervisor and owner independently verify the same private snapshot,
 /// persistent storage class, current executable and pinned bundle before
 /// touching state. No legacy fixture handoff or extra modes are accepted.

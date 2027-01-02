@@ -96,6 +96,13 @@ pub(crate) struct VmPool {
 }
 impl VmPool {
     pub(crate) fn load(store: VmStore, qmp: Registry) -> Result<Self> {
+        // A crash during an exchange must be rolled back before this disk can
+        // be admitted. Never recover a VM that QEMU still owns.
+        for name in store.state.vm_names()? {
+            if !qmp.owner_has_vm(&store.state,&name) {
+                let _ = disk_provision::shrink::recover(&store.state,&name);
+            }
+        }
         let loaded = store.catalog()?;
         Ok(Self {
             store,
@@ -312,6 +319,20 @@ impl VmPool {
         })?;
         self.publish(name)
     }
+    pub(crate) fn shrink_assessment(&self,name:&str)->Result<Value>{
+        let record=self.admitted(name)?;
+        let geometry=record.geometry.as_ref().ok_or(Error::Invalid)?;
+        disk_provision::shrink::assess(&self.store.state,name,geometry)
+    }
+    pub(crate) fn shrink_disk(&mut self,name:&str,gib:u32)->Result<Value>{
+        let record=self.admitted(name)?;
+        let old=record.geometry.as_ref().ok_or(Error::Invalid)?;
+        if !lyra_runtime_core::vm_lifecycle::valid_disk_size(u64::from(gib))||gib>=old.gib||record.manifest["disk_gib"].as_u64()!=Some(u64::from(old.gib)){return Err(Error::Invalid);}
+        let mut manifest=record.manifest;manifest["disk_gib"]=json!(gib);
+        let mut bytes=serde_json::to_vec_pretty(&manifest).map_err(|_|Error::Invalid)?;bytes.push(b'\n');
+        let result=disk_provision::shrink::apply(&self.store.state,name,old,&record.raw_image,&bytes,gib)?;
+        self.publish(name)?;Ok(result)
+    }
     pub(crate) fn resize(&mut self, name: &str, gib: u32) -> Result<Value> {
         if !lyra_runtime_core::vm_lifecycle::valid_disk_size(u64::from(gib)) {
             return Err(Error::Invalid);
@@ -344,6 +365,7 @@ impl VmPool {
         let record = self.admitted(name)?;
         self.store.state.owner_vm_remove(name, record.dir)?;
         self.records.remove(name);
+        let _ = super::guest_mac::forget(&self.store.state, name);
         Ok(())
     }
     /// Existing pinned SSH identity is validated by StateRoot.ssh_load. This

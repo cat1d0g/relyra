@@ -26,6 +26,12 @@ and replacement of an existing installation are rejected. The install is
 staged privately beside the destination, verified, then published without
 replacing an existing object. A bad pin does not produce an installation.
 
+The launcher opens the browser automatically. After initial browser authorization,
+use the normal local address (default: http://127.0.0.1:8766/). Authorization
+is renewed when Runtime restarts. On an unexpected shutdown, the launcher
+asks for y/n in Terminal after checking for open state files; it does not
+start a second controller while a disk is in use.
+
 ## Directory layout
 
 ```text
